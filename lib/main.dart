@@ -1329,6 +1329,80 @@ if (suggested != null) {
       _accessFuture = SlipAccessManager.checkAccess();
     });
   }
+    @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<SlipAccessStatus>(
+      future: _accessFuture,
+      builder: (context, accessSnap) {
+        final hasAccess = accessSnap.data?.hasAccess ?? false;
+
+        return FutureBuilder<_SlipsData>(
+          future: _slipsFuture,
+          builder: (context, snap) {
+            if (snap.connectionState == ConnectionState.waiting) {
+              return const Center(child: CircularProgressIndicator());
+            }
+            if (snap.hasError || !snap.hasData) {
+              return Center(
+                child: Text(
+                  'Could not load slips: ${snap.error ?? "Unknown error"}',
+                  textAlign: TextAlign.center,
+                ),
+              );
+            }
+
+            final data = snap.data!;
+            final todayStr = SuggestedSlipStore.todayString();
+
+            return RefreshIndicator(
+              onRefresh: () async {
+                _loadSlips();
+                await _slipsFuture;
+              },
+              child: ListView(
+                padding: const EdgeInsets.only(bottom: 24),
+                children: [
+                  _buildSystemPicksHeader(),
+                  if (data.suggested != null) ...[
+                    _buildDayHeader(data.suggested!.date),
+                    _suggestedCard(context, data.suggested!, data.fixtures),
+                  ],
+                  _buildPrevious7DaysFlap(
+                    context,
+                    data.history7Days,
+                    todayStr,
+                    data.fixtures,
+                  ),
+                  _buildExtraSlipSection(
+                    context,
+                    heading: '\u{1F451} POWERHOUSE TOP-OF-TABLE (5-10X)',
+                    lockedName: 'Powerhouse Slip',
+                    emptyText:
+                        'No powerhouse slip yet. It appears here once matches are available.',
+                    slip: data.powerhouse,
+                    history: data.powerhouseHistory,
+                    hasAccess: hasAccess,
+                    fixtures: data.fixtures,
+                  ),
+                  _buildExtraSlipSection(
+                    context,
+                    heading: '\u{1F3AF} DAILY SINGLE BANKER (1.90-2.20X)',
+                    lockedName: 'Daily Single Banker',
+                    emptyText:
+                        'No banker pick yet. It appears here once matches are available.',
+                    slip: data.banker,
+                    history: data.bankerHistory,
+                    hasAccess: hasAccess,
+                    fixtures: data.fixtures,
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
   
   /// true = all legs won, false = at least one leg lost, null = pending/unsettled.
   bool? _evaluateSuggestedSlipWon(
@@ -1566,8 +1640,8 @@ if (suggested != null) {
   List<FixtureModel> fixtures,
 ) {
     debugPrint(
-  'HISTORY DAYS LOADED: ${history.length}',
-);
+    'HISTORY DAYS LOADED: ${history7Days.length}',
+  );
     
   final yesterdayStr = SuggestedSlipStore.yesterdayString();
   final pastEntries = history7Days.entries
