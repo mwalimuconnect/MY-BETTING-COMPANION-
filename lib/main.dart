@@ -11,6 +11,7 @@ import 'tables_screen.dart';
 import 'match_insights.dart';
 import 'slip_access_manager.dart';
 import 'slip_subscription_sheet.dart';
+import 'pick_evaluator.dart';
 import 'suggested_slip_store.dart';
 export 'suggested_slip_store.dart';
 
@@ -1191,15 +1192,22 @@ class _SlipsData {
   final SuggestedSlip? suggested;
   final Map<String, SuggestedSlip> history7Days;
   final List<FixtureModel> fixtures;
+  final SuggestedSlip? powerhouse;
+  final Map<String, SuggestedSlip> powerhouseHistory;
+  final SuggestedSlip? banker;
+  final Map<String, SuggestedSlip> bankerHistory;
 
   const _SlipsData(
     this.legs,
     this.suggested, [
     this.history7Days = const {},
     this.fixtures = const [],
+    this.powerhouse,
+    this.powerhouseHistory = const {},
+    this.banker,
+    this.bankerHistory = const {},
   ]);
 }
-
 class SavedSlipsTab extends StatefulWidget {
   const SavedSlipsTab({super.key});
 
@@ -1238,39 +1246,54 @@ Future<_SlipsData> _fetch() async {
       debugPrint('Could not load fixtures for slip evaluation: $e');
     }
 
-    // Generate today's slip here too, so it no longer depends on having
-    // opened the Fixtures tab first.
+    // Builds today's daily slip, Powerhouse slip and Daily Single Banker.
     if (fixtures.isNotEmpty) {
       await SuggestedSlipStore.refresh(fixtures);
     }
 
-    // Archive yesterday's slip, then store final WON/LOST results so old
+    // Archive yesterday's slips, then store final WON/LOST results so old
     // slips never go back to PENDING.
     await SuggestedSlipStore.archiveStaleActive();
     await _lockInResults(fixtures);
 
     final suggested = await SuggestedSlipStore.load();
     final history = await SuggestedSlipStore.loadHistory7Days();
+    final powerhouse = await SuggestedSlipStore.powerhouse.load();
+    final powerhouseHistory =
+        await SuggestedSlipStore.powerhouse.loadHistory7Days();
+    final banker = await SuggestedSlipStore.banker.load();
+    final bankerHistory = await SuggestedSlipStore.banker.loadHistory7Days();
 
     if (suggested != null && _customSuggestedStake == null) {
       _customSuggestedStake = suggested.stake;
       _suggestedStakeController.text = suggested.stake.toStringAsFixed(0);
     }
-    return _SlipsData(legs, suggested, history, fixtures);
+    return _SlipsData(
+      legs,
+      suggested,
+      history,
+      fixtures,
+      powerhouse,
+      powerhouseHistory,
+      banker,
+      bankerHistory,
+    );
   }
 
   Future<void> _lockInResults(List<FixtureModel> fixtures) async {
     if (fixtures.isEmpty) return;
-    final history = await SuggestedSlipStore.loadHistory7Days();
-    for (final entry in history.entries) {
-      if (entry.value.result.isNotEmpty) continue;
-      final bool? won = _evaluateSuggestedSlipWon(entry.value, fixtures);
-      if (won != null) {
-        await SuggestedSlipStore.saveResult(entry.key, won);
+    for (final channel in SuggestedSlipStore.channels) {
+      final history = await channel.loadHistory7Days();
+      for (final entry in history.entries) {
+        if (entry.value.result.isNotEmpty) continue;
+        final bool? won = _evaluateSuggestedSlipWon(entry.value, fixtures);
+        if (won != null) {
+          await channel.saveResult(entry.key, won);
+        }
       }
     }
   }
-  
+      
   void _loadSlips() {
     setState(() {
       _slipsFuture = _fetch();
@@ -1508,67 +1531,67 @@ Future<_SlipsData> _fetch() async {
     );
   }
   Widget _buildPrevious7DaysFlap(
-    BuildContext context,
-    Map<String, SuggestedSlip> history7Days,
-    String todayStr,
-    List<FixtureModel> fixtures,
-  ) {
-    final yesterdayStr = SuggestedSlipStore.yesterdayString();
-    final pastEntries = history7Days.entries
-        .where((e) => e.key != todayStr)
-        .toList()
-      ..sort((a, b) => b.key.compareTo(a.key));
+  BuildContext context,
+  Map<String, SuggestedSlip> history7Days,
+  String todayStr,
+  List<FixtureModel> fixtures,
+) {
+  final yesterdayStr = SuggestedSlipStore.yesterdayString();
+  final pastEntries = history7Days.entries
+      .where((e) => e.key != todayStr)
+      .toList()
+    ..sort((a, b) => b.key.compareTo(a.key));
 
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
-      child: Card(
-        color: ticketCardBg(context),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-          side: BorderSide(color: ticketBorderColor(context), width: 1),
-        ),
-        child: ExpansionTile(
-          initiallyExpanded: false,
-          iconColor: kTealGreen,
-          collapsedIconColor: kTealGreen,
-          title: Text(
-            'PREVIOUS 7 DAYS SLIPS (${pastEntries.length}d)',
-            style: const TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.bold,
-              color: kTealGreen,
-              letterSpacing: 0.8,
-            ),
-          ),
-          subtitle: Text(
-            pastEntries.isEmpty
-                ? 'No previous days stored yet'
-                : 'Tap to unfold days of the week',
-            style: TextStyle(fontSize: 11, color: mutedText(context)),
-          ),
-          children: pastEntries.map((entry) {
-            final dayKey = entry.key;
-            final slip = entry.value;
-            final dayLabel =
-                dayKey == yesterdayStr ? 'YESTERDAY • $dayKey' : dayKey;
-
-            return ExpansionTile(
-              title: Text(
-                dayLabel,
-                style:
-                    const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-              ),
-              subtitle: Text(
-                '${slip.title} • ${slip.totalOdds.toStringAsFixed(2)}x',
-                style: TextStyle(fontSize: 11, color: mutedText(context)),
-              ),
-              children: [_archiveSuggestedCard(context, slip, fixtures)],
-            );
-          }).toList(),
-        ),
+  return Padding(
+    padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+    child: Card(
+      color: ticketCardBg(context),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: ticketBorderColor(context), width: 1),
       ),
-    );
-  }
+      child: ExpansionTile(
+        initiallyExpanded: false,
+        iconColor: kTealGreen,
+        collapsedIconColor: kTealGreen,
+        title: Text(
+          'PREVIOUS 7 DAYS SLIPS (${pastEntries.length}d)',
+          style: const TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.bold,
+            color: kTealGreen,
+            letterSpacing: 0.8,
+          ),
+        ),
+        subtitle: Text(
+          pastEntries.isEmpty
+              ? 'No previous days stored yet'
+              : 'Tap to unfold days of the week',
+          style: TextStyle(fontSize: 11, color: mutedText(context)),
+        ),
+        children: pastEntries.map((entry) {
+          final dayKey = entry.key;
+          final slip = entry.value;
+          final dayLabel =
+              dayKey == yesterdayStr ? 'YESTERDAY \u2022 $dayKey' : dayKey;
+
+          return ExpansionTile(
+            title: Text(
+              dayLabel,
+              style:
+                  const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+            ),
+            subtitle: Text(
+              '${slip.title} \u2022 ${slip.totalOdds.toStringAsFixed(2)}x',
+              style: TextStyle(fontSize: 11, color: mutedText(context)),
+            ),
+            children: [_archiveSuggestedCard(context, slip, fixtures)],
+          );
+        }).toList(),
+      ),
+    ),
+  );
+}
 
   Widget _suggestedCard(
     BuildContext context,
@@ -1782,7 +1805,7 @@ Future<_SlipsData> _fetch() async {
     );
   }
 
-  Widget _buildLockedSuggestedCard(BuildContext context) {
+ Widget _buildLockedExtraCard(BuildContext context, String name) {
     return Card(
       color: ticketCardBg(context),
       margin: const EdgeInsets.fromLTRB(12, 4, 12, 12),
@@ -1796,13 +1819,13 @@ Future<_SlipsData> _fetch() async {
           children: [
             const Icon(Icons.lock, size: 42, color: kTealGreen),
             const SizedBox(height: 10),
-            const Text(
-              'Daily Prolific System Slip Locked',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+            Text(
+              '$name Locked',
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 6),
             const Text(
-              'Your free access waiver has expired. Unlock today\'s high-confidence value accumulator',
+              'Included in your slip plan. Unlock to view today\'s pick.',
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: 12, color: Colors.grey),
             ),
@@ -1816,9 +1839,7 @@ Future<_SlipsData> _fetch() async {
               label: const Text('Pay to View Slip'),
               onPressed: () {
                 showSlipSubscriptionSheet(context, () async {
-                  setState(() {
-                    _slipsFuture = _fetch();
-                  });
+                  _loadSlips();
                 });
               },
             ),
@@ -1827,70 +1848,86 @@ Future<_SlipsData> _fetch() async {
       ),
     );
   }
-  
-  @override
-  Widget build(BuildContext context) {
+
+  Widget _buildExtraSlipSection(
+    BuildContext context, {
+    required String heading,
+    required String lockedName,
+    required String emptyText,
+    required SuggestedSlip? slip,
+    required Map<String, SuggestedSlip> history,
+    required bool hasAccess,
+    required List<FixtureModel> fixtures,
+  }) {
     final todayStr = SuggestedSlipStore.todayString();
-    return FutureBuilder<_SlipsData>(
-      future: _slipsFuture,
-      builder: (context, snapshot) {
-        if (snapshot.connectionState == ConnectionState.waiting) {
-          return Column(
-            children: [
-              _buildSystemPicksHeader(),
-              const Expanded(child: Center(child: CircularProgressIndicator())),
-            ],
-          );
-        }
+    final past = history.entries
+        .where((e) => e.key != todayStr && e.key != slip?.date)
+        .toList()
+      ..sort((a, b) => b.key.compareTo(a.key));
 
-        final data = snapshot.data ?? const _SlipsData([], null, {}, []);
-        _fixtures = data.fixtures;
+    // Same rule as the daily slip: a settled slip is visible to everyone.
+    final bool settled = slip != null &&
+        (slip.result.isNotEmpty ||
+            _evaluateSuggestedSlipWon(slip, fixtures) != null);
 
-        return FutureBuilder<SlipAccessStatus>(
-          future: _accessFuture,
-          builder: (context, accessSnapshot) {
-            final hasAccess = accessSnapshot.data?.hasAccess ?? true;
-
-            return ListView(
-              padding: const EdgeInsets.only(bottom: 24),
-              children: [
-                _buildSystemPicksHeader(),
-                if (data.suggested != null) ...[
-                  const Padding(
-                    padding: EdgeInsets.fromLTRB(16, 8, 16, 4),
-                    child: Text(
-                      '\u{1F525} DAILY VALUE ACCUMULATOR',
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.bold,
-                        color: kTealGreen,
-                        letterSpacing: 1.1,
-                      ),
-                    ),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 20, 16, 4),
+          child: Text(
+            heading,
+            style: const TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.bold,
+              color: kTealGreen,
+              letterSpacing: 1.1,
+            ),
+          ),
+        ),
+        if (slip == null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+            child: Text(
+              emptyText,
+              style: TextStyle(fontSize: 12, color: mutedText(context)),
+            ),
+          )
+        else ...[
+          _buildDayHeader(slip.date),
+          if (hasAccess || settled)
+            _archiveSuggestedCard(context, slip, fixtures)
+          else
+            _buildLockedExtraCard(context, lockedName),
+        ],
+        if (past.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+            child: Card(
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: ExpansionTile(
+                iconColor: kTealGreen,
+                collapsedIconColor: kTealGreen,
+                title: Text(
+                  'PREVIOUS DAYS (${past.length})',
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.bold,
+                    color: kTealGreen,
+                    letterSpacing: 0.8,
                   ),
-                  _buildDayHeader(data.suggested!.date),
-                  if (!hasAccess)
-                    _buildLockedSuggestedCard(context)
-                  else
-                    _suggestedCard(context, data.suggested!, data.fixtures),
+                ),
+                children: [
+                  for (final e in past) ...[
+                    _buildDayHeader(e.key),
+                    _archiveSuggestedCard(context, e.value, fixtures),
+                  ],
                 ],
-                _buildPrevious7DaysFlap(
-                    context, data.history7Days, todayStr, data.fixtures),
-                if (data.suggested == null && data.history7Days.isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Text(
-                      'No system slips available yet.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(color: mutedText(context)),
-                    ),
-                  ),
-              ],
-            );
-          },
-        );
-      },
+              ),
+            ),
+          ),
+      ],
     );
-  }
-}
-
+  }                       
