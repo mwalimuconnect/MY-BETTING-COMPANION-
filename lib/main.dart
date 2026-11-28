@@ -1931,3 +1931,4 @@ Future<_SlipsData> _fetch() async {
       ],
     );
   }                       
+}
