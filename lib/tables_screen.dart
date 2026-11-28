@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
 import 'app_settings.dart';
 import 'league_data.dart';
-import 'api_service.dart'; // Import your updated ApiService
+import 'api_service.dart';
+import 'suggested_slip_store.dart';
 
 class TablesScreen extends StatefulWidget {
   const TablesScreen({super.key});
@@ -10,11 +11,12 @@ class TablesScreen extends StatefulWidget {
   State<TablesScreen> createState() => _TablesScreenState();
 }
 
-class _TablesScreenState extends State<TablesScreen> with SingleTickerProviderStateMixin {
+class _TablesScreenState extends State<TablesScreen>
+    with SingleTickerProviderStateMixin {
   late TabController _tabController;
   String _selectedLeague = 'PL'; // Default competition code
 
-    final Map<String, String> _leagues = {
+  final Map<String, String> _leagues = {
     'KPL': 'Kenyan Premier League (Kenya)',
     'PL': 'Premier League (England)',
     'ELC': 'Championship (England)',
@@ -62,7 +64,10 @@ class _TablesScreenState extends State<TablesScreen> with SingleTickerProviderSt
             children: [
               Text(
                 'Competition:',
-                style: TextStyle(fontWeight: FontWeight.bold, color: mutedText(context)),
+                style: TextStyle(
+                  fontWeight: FontWeight.bold,
+                  color: mutedText(context),
+                ),
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -73,7 +78,10 @@ class _TablesScreenState extends State<TablesScreen> with SingleTickerProviderSt
                   items: _leagues.entries.map((entry) {
                     return DropdownMenuItem(
                       value: entry.key,
-                      child: Text(entry.value, style: const TextStyle(fontWeight: FontWeight.w600)),
+                      child: Text(
+                        entry.value,
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
                     );
                   }).toList(),
                   onChanged: (val) {
@@ -119,6 +127,19 @@ class LeagueStandingsView extends StatelessWidget {
 
   static const TextStyle _head = TextStyle(fontWeight: FontWeight.bold);
 
+  void _syncTablePositions(List<StandingGroup> groups) {
+    final next = <String, int>{...SuggestedSlipStore.tablePositions};
+    for (final group in groups) {
+      for (final row in group.rows) {
+        final team = row.team.trim().toLowerCase();
+        if (team.isNotEmpty && row.position > 0) {
+          next[team] = row.position;
+        }
+      }
+    }
+    SuggestedSlipStore.tablePositions = next;
+  }
+
   // Function to show team insights dialog when a team is tapped
   Future<void> _showTeamInsights(BuildContext context, String teamName) async {
     showDialog(
@@ -148,19 +169,29 @@ class LeagueStandingsView extends StatelessWidget {
                 children: [
                   const Text(
                     'Active Injuries & Suspensions:',
-                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: kPrimary),
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 13,
+                      color: kPrimary,
+                    ),
                   ),
                   const SizedBox(height: 8),
                   if (injuriesList.isEmpty)
-                    const Text('No active injury reports returned for this team right now.')
+                    const Text(
+                      'No active injury reports returned for this team right now.',
+                    )
                   else
                     ...injuriesList.map((injury) {
                       final player = injury['player']?['name'] ?? 'Unknown Player';
                       final type = injury['player']?['type'] ?? 'Injury';
-                      final reason = injury['player']?['reason'] ?? 'Unknown reason';
+                      final reason =
+                          injury['player']?['reason'] ?? 'Unknown reason';
                       return Padding(
                         padding: const EdgeInsets.only(bottom: 6),
-                        child: Text('• $player ($type: $reason)', style: const TextStyle(fontSize: 12)),
+                        child: Text(
+                          '• $player ($type: $reason)',
+                          style: const TextStyle(fontSize: 12),
+                        ),
                       );
                     }),
                 ],
@@ -203,10 +234,14 @@ class LeagueStandingsView extends StatelessWidget {
             ),
           );
         } else if (!snapshot.hasData || snapshot.data!.isEmpty) {
-          return const Center(child: Text('No standings data available for this competition.'));
+          return const Center(
+            child: Text('No standings data available for this competition.'),
+          );
         }
 
         final groups = snapshot.data!;
+        _syncTablePositions(groups);
+
         return ListView.builder(
           itemCount: groups.length + 1,
           itemBuilder: (context, gIndex) {
@@ -233,14 +268,23 @@ class LeagueStandingsView extends StatelessWidget {
                     padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
                     child: Text(
                       group.name.toUpperCase(),
-                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, letterSpacing: 0.5),
+                      style: const TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 13,
+                        letterSpacing: 0.5,
+                      ),
                     ),
                   ),
                 Card(
                   color: cardBg(context),
-                  margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                  margin: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 4,
+                  ),
                   elevation: 1,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
                   child: SingleChildScrollView(
                     scrollDirection: Axis.horizontal,
                     child: DataTable(
@@ -249,51 +293,105 @@ class LeagueStandingsView extends StatelessWidget {
                       columns: [
                         const DataColumn(label: Text('Pos', style: _head)),
                         const DataColumn(label: Text('Team', style: _head)),
-                        const DataColumn(label: Text('P', style: _head), numeric: true),
-                        const DataColumn(label: Text('W', style: _head), numeric: true),
-                        const DataColumn(label: Text('D', style: _head), numeric: true),
-                        const DataColumn(label: Text('L', style: _head), numeric: true),
-                        const DataColumn(label: Text('GF', style: _head), numeric: true),
-                        const DataColumn(label: Text('GA', style: _head), numeric: true),
-                        const DataColumn(label: Text('GD', style: _head), numeric: true),
                         const DataColumn(
-                          label: Text('Pts', style: TextStyle(fontWeight: FontWeight.bold, color: kPrimary)),
+                          label: Text('P', style: _head),
                           numeric: true,
                         ),
-                        if (showForm) const DataColumn(label: Text('Form', style: _head)),
+                        const DataColumn(
+                          label: Text('W', style: _head),
+                          numeric: true,
+                        ),
+                        const DataColumn(
+                          label: Text('D', style: _head),
+                          numeric: true,
+                        ),
+                        const DataColumn(
+                          label: Text('L', style: _head),
+                          numeric: true,
+                        ),
+                        const DataColumn(
+                          label: Text('GF', style: _head),
+                          numeric: true,
+                        ),
+                        const DataColumn(
+                          label: Text('GA', style: _head),
+                          numeric: true,
+                        ),
+                        const DataColumn(
+                          label: Text('GD', style: _head),
+                          numeric: true,
+                        ),
+                        const DataColumn(
+                          label: Text(
+                            'Pts',
+                            style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              color: kPrimary,
+                            ),
+                          ),
+                          numeric: true,
+                        ),
+                        if (showForm)
+                          const DataColumn(label: Text('Form', style: _head)),
                       ],
                       rows: group.rows.map((row) {
-                        return DataRow(cells: [
-                          DataCell(Text('${row.position}',
-                              style: TextStyle(fontWeight: FontWeight.bold, color: mutedText(context)))),
-                          DataCell(
-                            InkWell(
-                              onTap: () => _showTeamInsights(context, row.team),
-                              child: ConstrainedBox(
-                                constraints: const BoxConstraints(maxWidth: 140),
-                                child: Text(row.team,
+                        return DataRow(
+                          cells: [
+                            DataCell(
+                              Text(
+                                '${row.position}',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  color: mutedText(context),
+                                ),
+                              ),
+                            ),
+                            DataCell(
+                              InkWell(
+                                onTap: () =>
+                                    _showTeamInsights(context, row.team),
+                                child: ConstrainedBox(
+                                  constraints: const BoxConstraints(
+                                    maxWidth: 140,
+                                  ),
+                                  child: Text(
+                                    row.team,
                                     overflow: TextOverflow.ellipsis,
                                     style: const TextStyle(
                                       fontWeight: FontWeight.w600,
                                       color: kPrimary,
                                       decoration: TextDecoration.underline,
-                                    )),
+                                    ),
+                                  ),
+                                ),
                               ),
                             ),
-                          ),
-                          DataCell(Text('${row.played}')),
-                          DataCell(Text('${row.won}')),
-                          DataCell(Text('${row.draw}')),
-                          DataCell(Text('${row.lost}')),
-                          DataCell(Text('${row.goalsFor}')),
-                          DataCell(Text('${row.goalsAgainst}')),
-                          DataCell(Text(row.goalDifference > 0
-                              ? '+${row.goalDifference}'
-                              : '${row.goalDifference}')),
-                          DataCell(Text('${row.points}',
-                              style: const TextStyle(fontWeight: FontWeight.bold, color: kPrimary))),
-                          if (showForm) DataCell(Text(row.form.replaceAll(',', ' '))),
-                        ]);
+                            DataCell(Text('${row.played}')),
+                            DataCell(Text('${row.won}')),
+                            DataCell(Text('${row.draw}')),
+                            DataCell(Text('${row.lost}')),
+                            DataCell(Text('${row.goalsFor}')),
+                            DataCell(Text('${row.goalsAgainst}')),
+                            DataCell(
+                              Text(
+                                row.goalDifference > 0
+                                    ? '+${row.goalDifference}'
+                                    : '${row.goalDifference}',
+                              ),
+                            ),
+                            DataCell(
+                              Text(
+                                '${row.points}',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  color: kPrimary,
+                                ),
+                              ),
+                            ),
+                            if (showForm)
+                              DataCell(Text(row.form.replaceAll(',', ' '))),
+                          ],
+                        );
                       }).toList(),
                     ),
                   ),
@@ -330,7 +428,9 @@ class LeagueScorersView extends StatelessWidget {
             ),
           );
         } else if (!snapshot.hasData || snapshot.data!.isEmpty) {
-          return const Center(child: Text('No top scorers available for this competition.'));
+          return const Center(
+            child: Text('No top scorers available for this competition.'),
+          );
         }
 
         final scorers = snapshot.data!;
@@ -343,16 +443,28 @@ class LeagueScorersView extends StatelessWidget {
               color: cardBg(context),
               margin: const EdgeInsets.only(bottom: 8),
               elevation: 1,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
               child: ListTile(
                 leading: CircleAvatar(
                   backgroundColor: kPrimary.withOpacity(0.1),
                   child: Text(
                     '${index + 1}',
-                    style: const TextStyle(fontWeight: FontWeight.bold, color: kPrimary, fontSize: 13),
+                    style: const TextStyle(
+                      fontWeight: FontWeight.bold,
+                      color: kPrimary,
+                      fontSize: 13,
+                    ),
                   ),
                 ),
-                title: Text(scorer.name, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                title: Text(
+                  scorer.name,
+                  style: const TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 14,
+                  ),
+                ),
                 subtitle: Text(
                   '${scorer.team} | ${scorer.played} played',
                   style: TextStyle(fontSize: 12, color: mutedText(context)),
@@ -363,12 +475,19 @@ class LeagueScorersView extends StatelessWidget {
                   children: [
                     Text(
                       '${scorer.goals} Goals',
-                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: kPrimary),
+                      style: const TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 14,
+                        color: kPrimary,
+                      ),
                     ),
                     if (scorer.assists > 0)
                       Text(
                         '${scorer.assists} assists',
-                        style: TextStyle(fontSize: 11, color: mutedText(context)),
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: mutedText(context),
+                        ),
                       ),
                   ],
                 ),
