@@ -128,16 +128,17 @@ class LeagueStandingsView extends StatelessWidget {
   static const TextStyle _head = TextStyle(fontWeight: FontWeight.bold);
 
   void _syncTablePositions(List<StandingGroup> groups) {
-    final next = <String, int>{...SuggestedSlipStore.tablePositions};
-    for (final group in groups) {
-      for (final row in group.rows) {
-        final team = row.team.trim().toLowerCase();
-        if (team.isNotEmpty && row.position > 0) {
-          next[team] = row.position;
-        }
+  final current = SuggestedSlipStore.tablePositions ?? const <String, int>{};
+  final next = <String, int>{...current};
+  for (final group in groups) {
+    for (final row in group.rows) {
+      final team = row.team.trim().toLowerCase();
+      if (team.isNotEmpty && row.position > 0) {
+        next[team] = row.position;
       }
     }
-    SuggestedSlipStore.tablePositions = next;
+  }
+  SuggestedSlipStore.tablePositions = next;
   }
 
   // Function to show team insights dialog when a team is tapped
