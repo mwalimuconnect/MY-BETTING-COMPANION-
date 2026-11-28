@@ -14,20 +14,24 @@ import 'slip_subscription_sheet.dart';
 // turned into Chinese-looking characters if an editor saves the file with the
 // wrong encoding.
 
-/// Canonical slip titles, keyed by the plain-text part.
-const Map<String, String> _slipTitles = {
-  'Prolific Value Accumulator': '\u{1F525} Prolific Value Accumulator',
-  'Daily Value Combo (2-5x)': '\u26A1 Daily Value Combo (2-5x)',
-  'Custom Combo Slip': '\u26A1 Custom Combo Slip',
-  'Light Slate Combo': '\u26A1 Light Slate Combo',
+/// Plain-text part of each slip title, with the emoji that goes in front.
+const Map<String, String> _slipTitlePrefixes = {
+  'Prolific Value Accumulator': '\u{1F525} ',
+  'Daily Value Combo (2-5x)': '\u26A1 ',
+  'Custom Combo Slip': '\u26A1 ',
+  'Light Slate Combo': '\u26A1 ',
+  'Powerhouse Top-of-Table Slip': '\u{1F451} ',
+  'Powerhouse Light Slip': '\u{1F451} ',
+  'Daily Single Banker': '\u{1F4B0} ',
 };
 
 /// Repairs a stored slip title whose emoji was garbled into Chinese-looking
 /// characters. Slips saved earlier keep the bad text on disk, so every load
-/// runs through this.
+/// runs through this. Anything after the plain-text part is kept.
 String cleanSlipTitle(String raw) {
-  for (final entry in _slipTitles.entries) {
-    if (raw.contains(entry.key)) return entry.value;
+  for (final entry in _slipTitlePrefixes.entries) {
+    final i = raw.indexOf(entry.key);
+    if (i >= 0) return '${entry.value}${raw.substring(i)}';
   }
   return raw;
 }
@@ -232,6 +236,31 @@ class _Candidate {
 }
 
 //=================
+// _Leg (one pick of the Powerhouse and Banker slips)
+//=================
+class _Leg {
+  final String fixtureKey;
+  final String league;
+  final String match;
+  final String market;
+  final String prediction;
+  final double odds;
+  final double prob;
+  final String? kickoffIso;
+
+  const _Leg({
+    required this.fixtureKey,
+    required this.league,
+    required this.match,
+    required this.market,
+    required this.prediction,
+    required this.odds,
+    required this.prob,
+    this.kickoffIso,
+  });
+}
+
+//=================
 // SlipGenerator
 //=================
 class SlipGenerator {
@@ -414,8 +443,7 @@ class SlipGenerator {
 
     return true;
   }
-
-  // ------------------------------------------------------------
+    // ------------------------------------------------------------
   // Public entry point
   // ------------------------------------------------------------
   static GeneratedSlip? generateTargetSlip(
@@ -467,7 +495,8 @@ class SlipGenerator {
       maxLegsPerLeague: maxLegsPerLeague,
     );
   }
-    // ------------------------------------------------------------
+
+  // ------------------------------------------------------------
   // Candidate building (one fixture -> 0..n candidates)
   // ------------------------------------------------------------
   static List<_Candidate> _candidatesForFixture(
@@ -583,8 +612,12 @@ class SlipGenerator {
     // 3. 1X2 / Tip
     final double tipProb = fixture.tipProb.toDouble();
     if (fixture.topTip.isNotEmpty && tipProb >= _tipMinProb) {
-      final bool useBookmakerOdds =
-          fixture.odds > 0 && fixture.topTip.toLowerCase().contains('win');
+      // The bookmaker price we hold is the HOME win price, so only use it
+      // when the tip is a home win (not an away win).
+      final String lowerTip = fixture.topTip.toLowerCase();
+      final bool useBookmakerOdds = fixture.odds > 1.0 &&
+          lowerTip.contains('win') &&
+          lowerTip.contains(fixture.homeTeam.toLowerCase());
       add(
         market: '1X2',
         prediction: fixture.topTip,
@@ -697,6 +730,336 @@ class SlipGenerator {
     }
 
     return _buildSlip('\u26A1 Light Slate Combo', picks, odds);
+  }
+
+  // ====================================================================
+  // Shared helpers for the Powerhouse and Banker slips
+  // ====================================================================
+
+  /// Matches on [day] that have not started and have win probabilities.
+  static List<FixtureModel> _eligibleFixtures(
+    List<dynamic> fixtures,
+    DateTime day,
+  ) {
+    final DateTime now = DateTime.now();
+    final bool isToday = _isSameDay(now, day);
+    final out = <FixtureModel>[];
+    for (final f in fixtures) {
+      if (f is! FixtureModel) continue;
+      if (f.effectiveIsFinished || f.effectiveIsLive) continue;
+      final DateTime? ko = f.kickoff;
+      if (ko == null || !_isSameDay(ko, day)) continue;
+      if (isToday && ko.isBefore(now)) continue; // already started
+      if (f.homeWinProb <= 0 && f.awayWinProb <= 0) continue;
+      out.add(f);
+    }
+    return out;
+  }
+
+  static Map<String, dynamic> _legMap(_Leg l) => {
+        'fixtureKey': l.fixtureKey,
+        'league': l.league,
+        'match': l.match,
+        'market': l.market,
+        'prediction': l.prediction,
+        'odds': _round2(l.odds),
+        'kickoff': l.kickoffIso,
+      };
+
+  static GeneratedSlip _slipFromLegs(String title, List<_Leg> legs) {
+    final double total = legs.fold<double>(1.0, (p, l) => p * l.odds);
+    return GeneratedSlip(
+      title: title,
+      totalOdds: _round2(total),
+      selections: legs.map(_legMap).toList(),
+    );
+  }
+
+  // ====================================================================
+  // Powerhouse / Top-of-Table slip
+  // ====================================================================
+  static const int powerhouseMaxLegs = 5;
+  static const double powerhouseMinOdds = 5.0;
+  static const double powerhouseMaxOdds = 10.0;
+
+  /// Only confident favourites go in (win chance, in percent).
+  static const double _powerhouseMinWinProb = 52.0;
+
+  /// The best combination is searched among this many matches.
+  static const int _powerhouseCandidateCap = 10;
+
+  /// Lower-case name fragments of the big clubs.
+  static const List<String> _powerhouseKeys = [
+    'real madrid',
+    'barcelona',
+    'tico de madrid',
+    'tico madrid',
+    'manchester city',
+    'manchester united',
+    'liverpool',
+    'arsenal',
+    'chelsea',
+    'tottenham',
+    'bayern',
+    'dortmund',
+    'leverkusen',
+    'leipzig',
+    'internazionale',
+    'inter milan',
+    'ac milan',
+    'juventus',
+    'napoli',
+    'atalanta',
+    'paris saint',
+    'psg',
+    'psv',
+    'ajax',
+    'feyenoord',
+    'benfica',
+    'fc porto',
+    'sporting clube de portugal',
+    'sporting cp',
+    'flamengo',
+    'palmeiras',
+  ];
+
+  static bool isPowerhouseClub(String teamName) {
+    final String n = teamName.trim().toLowerCase();
+    for (final k in _powerhouseKeys) {
+      if (n.contains(k)) return true;
+    }
+    return false;
+  }
+
+  static int _formPointsOf(List<String> form) {
+    var total = 0;
+    for (final r in form) {
+      if (r == 'W') {
+        total += 3;
+      } else if (r == 'D') {
+        total += 1;
+      }
+    }
+    return total;
+  }
+
+  /// Top of the table. With a [positions] map (lower-case team name -> table
+  /// position) it means position <= [topN]. Without one it falls back to
+  /// recent form: at least 2 points per game over 4+ matches.
+  static bool _isTopOfTable(
+    String teamName,
+    List<String> form,
+    Map<String, int>? positions,
+    int topN,
+  ) {
+    final int? pos = positions?[teamName.trim().toLowerCase()];
+    if (pos != null) return pos <= topN;
+    return form.length >= 4 && _formPointsOf(form) >= form.length * 2;
+  }
+
+  /// Builds the Powerhouse / Top-of-Table slip: at most [powerhouseMaxLegs]
+  /// legs from big clubs and top-of-table teams, combined odds 5.0x to 10.0x.
+  ///
+  /// Each match offers its favourite's win and, as a cheaper alternative, the
+  /// favourite's double chance. The search tries every combination and keeps
+  /// the one with the best chance of all legs landing. If no combination
+  /// reaches 5.0x, the highest-odds one (at least 2.0x) is returned as a
+  /// "Light" slip.
+  static GeneratedSlip? generatePowerhouseSlip(
+    List<dynamic> fixtures, {
+    DateTime? targetDay,
+    Map<String, int>? tablePositions,
+    int topN = 4,
+  }) {
+    final DateTime day = targetDay ?? DateTime.now();
+    final matches = <List<_Leg>>[]; // options for each match
+
+    for (final f in _eligibleFixtures(fixtures, day)) {
+      final bool homeStrong = isPowerhouseClub(f.homeTeam) ||
+          _isTopOfTable(f.homeTeam, f.homeForm, tablePositions, topN);
+      final bool awayStrong = isPowerhouseClub(f.awayTeam) ||
+          _isTopOfTable(f.awayTeam, f.awayForm, tablePositions, topN);
+      if (!homeStrong && !awayStrong) continue;
+
+      // If both sides are strong, back the one with the higher win chance.
+      final bool pickHome =
+          homeStrong && (!awayStrong || f.homeWinProb >= f.awayWinProb);
+      final double winProb =
+          (pickHome ? f.homeWinProb : f.awayWinProb).toDouble();
+      if (winProb < _powerhouseMinWinProb) continue;
+
+      final String team = pickHome ? f.homeTeam : f.awayTeam;
+      final String league = normalizeLeague(f.league);
+      final String match = '${f.homeTeam} vs ${f.awayTeam}';
+      final String key = f.key ?? '';
+      final String? ko = f.kickoff?.toIso8601String();
+
+      // Real bookmaker odds only exist for the home win.
+      final double winOdds =
+          (pickHome && f.odds > 1.0) ? f.odds : _impliedOdds(winProb);
+
+      final options = <_Leg>[
+        _Leg(
+          fixtureKey: key,
+          league: league,
+          match: match,
+          market: '1X2',
+          prediction: '$team Win',
+          odds: winOdds,
+          prob: winProb,
+          kickoffIso: ko,
+        ),
+      ];
+
+      final double dcProb = winProb + f.drawProb.toDouble();
+      if (dcProb < _dcMaxProb) {
+        options.add(
+          _Leg(
+            fixtureKey: key,
+            league: league,
+            match: match,
+            market: 'Double Chance',
+            prediction: pickHome
+                ? 'Double Chance: ${f.homeTeam} or Draw (1X)'
+                : 'Double Chance: Draw or ${f.awayTeam} (X2)',
+            odds: _impliedOdds(dcProb),
+            prob: dcProb,
+            kickoffIso: ko,
+          ),
+        );
+      }
+      matches.add(options);
+    }
+
+    if (matches.isEmpty) return null;
+
+    // Most confident matches first; keep the search small.
+    matches.sort((a, b) => b.first.prob.compareTo(a.first.prob));
+    final pool = matches.take(_powerhouseCandidateCap).toList();
+
+    List<_Leg>? best; // in the 5.0x-10.0x window, highest chance
+    double bestProb = -1;
+    List<_Leg>? fallback; // highest odds below the window
+    double fallbackOdds = 0;
+    final chosen = <_Leg>[];
+
+    void dfs(int i, double odds, double prob) {
+      if (chosen.isNotEmpty) {
+        if (odds >= powerhouseMinOdds && odds <= powerhouseMaxOdds) {
+          final bool better = prob > bestProb ||
+              (prob == bestProb && best != null && chosen.length < best!.length);
+          if (better) {
+            best = List<_Leg>.of(chosen);
+            bestProb = prob;
+          }
+        } else if (odds < powerhouseMinOdds && odds > fallbackOdds) {
+          fallback = List<_Leg>.of(chosen);
+          fallbackOdds = odds;
+        }
+      }
+      if (i >= pool.length || chosen.length >= powerhouseMaxLegs) return;
+
+      dfs(i + 1, odds, prob); // leave this match out
+      for (final opt in pool[i]) {
+        final double o = odds * opt.odds;
+        if (o > powerhouseMaxOdds) continue;
+        chosen.add(opt);
+        dfs(i + 1, o, prob * (opt.prob / 100.0));
+        chosen.removeLast();
+      }
+    }
+
+    dfs(0, 1.0, 1.0);
+
+    if (best != null) {
+      return _slipFromLegs('\u{1F451} Powerhouse Top-of-Table Slip', best!);
+    }
+    if (fallback != null && fallbackOdds >= 2.0) {
+      return _slipFromLegs('\u{1F451} Powerhouse Light Slip', fallback!);
+    }
+    return null;
+  }
+    // ====================================================================
+  // Daily Single Banker
+  // ====================================================================
+  static const double bankerMinOdds = 1.90;
+  static const double bankerMaxOdds = 2.20;
+
+  /// One match, one pick, odds between 1.90 and 2.20. Among picks inside the
+  /// window the one with the highest model chance wins. If nothing lands in
+  /// the window, the pick with odds closest to it is used instead, so a slip
+  /// is still produced whenever there are matches with probabilities.
+  static GeneratedSlip? generateDailyBanker(
+    List<dynamic> fixtures, {
+    DateTime? targetDay,
+  }) {
+    final DateTime day = targetDay ?? DateTime.now();
+    final legs = <_Leg>[];
+
+    for (final f in _eligibleFixtures(fixtures, day)) {
+      final String league = normalizeLeague(f.league);
+      final String match = '${f.homeTeam} vs ${f.awayTeam}';
+      final String key = f.key ?? '';
+      final String? ko = f.kickoff?.toIso8601String();
+
+      void add(String market, String prediction, double prob, {double? odds}) {
+        if (prob <= 0 || prob >= 100) return;
+        legs.add(
+          _Leg(
+            fixtureKey: key,
+            league: league,
+            match: match,
+            market: market,
+            prediction: prediction,
+            odds: odds ?? _impliedOdds(prob),
+            prob: prob,
+            kickoffIso: ko,
+          ),
+        );
+      }
+
+      // Real bookmaker odds only exist for the home win.
+      add('1X2', '${f.homeTeam} Win', f.homeWinProb.toDouble(),
+          odds: f.odds > 1.0 ? f.odds : null);
+      add('1X2', '${f.awayTeam} Win', f.awayWinProb.toDouble());
+      add('1X2', 'Draw', f.drawProb.toDouble());
+
+      final double? over25 = percent(f.over25Goals);
+      if (over25 != null) {
+        add('Ov2.5', 'Over 2.5 Goals', over25);
+        add('Under 2.5', 'Under 2.5 Goals', 100.0 - over25);
+      }
+      final double? btts = percent(f.btts);
+      if (btts != null) {
+        add('GG', 'Both Teams To Score: Yes', btts);
+        add('NG', 'Both Teams To Score: No', 100.0 - btts);
+      }
+    }
+
+    if (legs.isEmpty) return null;
+
+    // Distance from the 1.90-2.20 window (0 = inside it).
+    double distance(_Leg l) {
+      if (l.odds < bankerMinOdds) return bankerMinOdds - l.odds;
+      if (l.odds > bankerMaxOdds) return l.odds - bankerMaxOdds;
+      return 0.0;
+    }
+
+    legs.sort((a, b) {
+      final double da = distance(a);
+      final double db = distance(b);
+      if (da != db) return da.compareTo(db); // inside the window, then closest
+      return b.prob.compareTo(a.prob); // then the most likely pick
+    });
+
+    final _Leg pick = legs.first;
+    final bool inWindow = distance(pick) == 0.0;
+    return _slipFromLegs(
+      inWindow
+          ? '\u{1F4B0} Daily Single Banker'
+          : '\u{1F4B0} Daily Single Banker (closest odds)',
+      [pick],
+    );
   }
 }
 
