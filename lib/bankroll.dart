@@ -3,7 +3,6 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -15,8 +14,7 @@ import 'pick_evaluator.dart';
 import 'slip_access_manager.dart';
 import 'slip_generator.dart';
 
-
-const Color _teal = kTealAccent;
+const Color _teal = Color(0xFF008080); // Teal Green
 
 class _SystemAutoStats {
   final double totalStaked;
@@ -209,7 +207,7 @@ class Bet {
 class SystemSlipHistoryStore {
   static const String _prefsKey = 'system_generated_slips_by_day_v1';
 
-  /// Day key used for storage, e.g. 2026-11-24. Also used to tell "today"
+  /// Day key used for storage, e.g. 2026-11-23. Also used to tell "today"
   /// apart from past slips, so both sides must use this one function.
   static String dayKey(DateTime dt) {
     final local = dt.toLocal();
@@ -219,7 +217,6 @@ class SystemSlipHistoryStore {
   }
 
   static Future<Map<String, GeneratedSlip>> loadByDay() async {
-    
     try {
       final prefs = await SharedPreferences.getInstance();
       final raw = prefs.getString(_prefsKey);
@@ -260,7 +257,51 @@ class SystemSlipHistoryStore {
       debugPrint('Failed to save daily system slip: $e');
     }
   }
-}//=========================
+}
+
+//=============================================
+// BetDraft: the unfinished "Add Bet" form
+//=============================================
+/// Kept in memory so dismissing the dialog, or leaving the tab to check the
+/// analysis elsewhere, does not wipe what was entered. Cancel (or a
+/// successful Add & Track) clears it.
+class BetDraft {
+  static bool isMultibet = false;
+  static String? fixtureKey;
+  static String? betType;
+  static String? outcome;
+  static bool editMatchManually = false;
+  static bool editPickManually = false;
+  static String match = '';
+  static String pick = '';
+  static String stake = '';
+  static String odds = '';
+  static List<String> legs = [];
+
+  static bool get hasContent =>
+      fixtureKey != null ||
+      match.trim().isNotEmpty ||
+      pick.trim().isNotEmpty ||
+      stake.trim().isNotEmpty ||
+      odds.trim().isNotEmpty ||
+      legs.isNotEmpty;
+
+  static void clear() {
+    isMultibet = false;
+    fixtureKey = null;
+    betType = null;
+    outcome = null;
+    editMatchManually = false;
+    editPickManually = false;
+    match = '';
+    pick = '';
+    stake = '';
+    odds = '';
+    legs = [];
+  }
+}
+
+//=========================
 // class BankrollTab
 //=========================
 class BankrollTab extends StatefulWidget {
@@ -340,34 +381,21 @@ class _BankrollTabState extends State<BankrollTab>
     );
   }
 
-  Future<void> _refreshDailySystemSlip() async {
-    final latestSuggested = await SuggestedSlipStore.load();
-    final historyMap = await SuggestedSlipStore.loadHistory7Days();
-
-    if (latestSuggested != null) {
-      final gen = _asGeneratedSlip(latestSuggested);
-      if (gen != null) {
-        await SystemSlipHistoryStore.saveSlipForDay(
-          gen,
-          date: DateTime.tryParse(latestSuggested.date) ?? DateTime.now(),
-        );
-      }
+  Future<void> _loadFixtures() async {
+    try {
+      final loaded = await ApiService.fetchFixtures();
+      if (!mounted) return;
+      setState(() => _fixtures = loaded);
+      await _syncDailySystemSlips(_asGeneratedSlip(_todaySuggestedSlip));
+      await _autoSettleBets();
+    } catch (_) {
+      // Keep any existing fixtures or fall back to manual typing in _addBet()
     }
+  }
 
-    for (final entry in historyMap.entries) {
-      final slip = entry.value;
-      final gen = GeneratedSlip(
-        title: slip.title,
-        totalOdds: slip.totalOdds,
-        selections: slip.selections,
-        stake: slip.stake,
-        potentialPayout: slip.potentialPayout,
-        createdAt: DateTime.tryParse(slip.date),
-      );
-      await SystemSlipHistoryStore.saveSlipForDay(
-        gen,
-        date: DateTime.tryParse(slip.date),
-      );
+  Future<void> _syncDailySystemSlips(GeneratedSlip? todaySlip) async {
+    if (todaySlip != null) {
+      await SystemSlipHistoryStore.saveSlipForDay(todaySlip);
     }
 
     final byDay = await SystemSlipHistoryStore.loadByDay();
@@ -379,25 +407,10 @@ class _BankrollTabState extends State<BankrollTab>
 
     if (!mounted) return;
     setState(() {
-      if (latestSuggested != null) {
-        _todaySuggestedSlip = latestSuggested;
-      }
       _historicalSlips
         ..clear()
         ..addAll(pastSlips);
     });
-  }
-
-  Future<void> _loadFixtures() async {
-    try {
-      final loaded = await ApiService.fetchFixtures();
-      if (!mounted) return;
-      setState(() => _fixtures = loaded);
-      await _refreshDailySystemSlip();
-      await _autoSettleBets();
-    } catch (_) {
-      // Keep any existing fixtures or fall back to manual typing in _addBet()
-    }
   }
 
   List<String> _outcomeChoicesFor(FixtureModel? fixture) {
@@ -513,7 +526,8 @@ class _BankrollTabState extends State<BankrollTab>
       await _saveData();
     }
   }
- // --------------------------------------------------------------- lifecycle
+  
+  // --------------------------------------------------------------- lifecycle
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     super.didChangeAppLifecycleState(state);
@@ -531,6 +545,8 @@ class _BankrollTabState extends State<BankrollTab>
         final int diffMinutes =
             (DateTime.now().millisecondsSinceEpoch - bgTime) ~/ (1000 * 60);
         if (diffMinutes >= _gracePeriodMinutes && mounted) {
+          await prefs.remove(_unlockTimeKey);
+          if (!mounted) return;
           setState(() => _isUnlocked = false);
         }
       }
@@ -542,6 +558,17 @@ class _BankrollTabState extends State<BankrollTab>
     await prefs.setInt(_unlockTimeKey, DateTime.now().millisecondsSinceEpoch);
   }
 
+  /// The lock button: locks now and ends the grace window.
+  Future<void> _lockNow() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_unlockTimeKey);
+    if (!mounted) return;
+    setState(() {
+      _isUnlocked = false;
+      _pinController.clear();
+    });
+  }
+
   // ----------------------------------------------------------------- storage
   Future<void> _load() async {
     try {
@@ -550,6 +577,15 @@ class _BankrollTabState extends State<BankrollTab>
       _profileName = prefs.getString(_nameKey) ?? '';
       _profilePhone = prefs.getString(_phoneKey) ?? '';
       _phoneSetupController.text = _profilePhone;
+
+      // Coming back to this tab within the grace window keeps it unlocked.
+      final int unlockedAt = prefs.getInt(_unlockTimeKey) ?? 0;
+      if (_storedPin != null &&
+          unlockedAt > 0 &&
+          DateTime.now().millisecondsSinceEpoch - unlockedAt <
+              _gracePeriodMinutes * 60 * 1000) {
+        _isUnlocked = true;
+      }
 
       if (_profilePhone.isNotEmpty) {
         final status = await SlipAccessManager.checkAccess();
@@ -560,7 +596,7 @@ class _BankrollTabState extends State<BankrollTab>
       }
 
       _todaySuggestedSlip = await SuggestedSlipStore.load();
-      await _refreshDailySystemSlip();
+      await _syncDailySystemSlips(_asGeneratedSlip(_todaySuggestedSlip));
 
       final raw = prefs.getString(_dataKey);
       if (raw != null && raw.isNotEmpty) {
@@ -708,6 +744,7 @@ class _BankrollTabState extends State<BankrollTab>
 
     await _saveProfile(_profileName, phone);
     await _savePin(pin);
+    await _recordUnlockTime();
 
     // Register & sync account with backend MongoDB
     final status =
@@ -851,6 +888,7 @@ class _BankrollTabState extends State<BankrollTab>
                           _isUnlocked = true;
                           _pinController.clear();
                         });
+                        await _recordUnlockTime();
                         _snack('PIN reset successfully. Account unlocked.');
                       } else {
                         setDialogState(() => resetting = false);
@@ -874,7 +912,8 @@ class _BankrollTabState extends State<BankrollTab>
       ),
     );
   }
-   // ----------------------------------------------------------------- numbers
+
+  // ----------------------------------------------------------------- numbers
   double? _parse(String s) => double.tryParse(s.trim().replaceAll(',', '.'));
 
   double get _settledProfit => _bets.fold(0.0, (sum, b) => sum + b.profit);
@@ -924,8 +963,7 @@ class _BankrollTabState extends State<BankrollTab>
     if (v < 0) return Colors.red.shade600;
     return Colors.grey;
   }
-
-  // ----------------------------------------------------------------- dialogs
+    // ----------------------------------------------------------------- dialogs
   void _editSettings() {
     final startCtl = TextEditingController(
         text: _starting > 0 ? _starting.toStringAsFixed(2) : '');
@@ -989,8 +1027,8 @@ class _BankrollTabState extends State<BankrollTab>
                 // Admin secret key
                 if (inputVal == '775067') {
                   if (_profilePhone.trim().isEmpty) {
-                    setDialogState(() =>
-                        pinError = 'Set your phone number in profile first');
+                    setDialogState(
+                        () => pinError = 'Set your phone number in profile first');
                     return;
                   }
                   _snack('Activating admin access...');
@@ -1021,8 +1059,7 @@ class _BankrollTabState extends State<BankrollTab>
                       return;
                     }
                   } catch (e) {
-                    setDialogState(
-                        () => pinError = 'Network timeout. Try again.');
+                    setDialogState(() => pinError = 'Network timeout. Try again.');
                     return;
                   }
                 }
@@ -1030,8 +1067,7 @@ class _BankrollTabState extends State<BankrollTab>
                 // The lock screen only accepts 4 digits, so a PIN of any other
                 // length would lock the user out.
                 if (inputVal.isNotEmpty && !_validPin(inputVal)) {
-                  setDialogState(
-                      () => pinError = 'PIN must be exactly 4 digits');
+                  setDialogState(() => pinError = 'PIN must be exactly 4 digits');
                   return;
                 }
 
@@ -1076,9 +1112,76 @@ class _BankrollTabState extends State<BankrollTab>
     return false;
   }
 
+  /// Compact analysis for the selected match, so you can check it without
+  /// leaving the Add Bet dialog.
+  Widget _analysisPanel(FixtureModel f) {
+    bool has(String s) =>
+        s.trim().isNotEmpty && s.trim().toUpperCase() != 'N/A';
+
+    Widget kv(String k, String v) => Padding(
+          padding: const EdgeInsets.symmetric(vertical: 2),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(k, style: const TextStyle(fontSize: 12, color: Colors.grey)),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Text(
+                  v,
+                  textAlign: TextAlign.right,
+                  style: const TextStyle(
+                      fontSize: 12, fontWeight: FontWeight.bold),
+                ),
+              ),
+            ],
+          ),
+        );
+
+    final rows = <Widget>[];
+    if (f.hasPrediction) {
+      rows.add(kv('Top tip', f.topTip.isEmpty ? 'No clear tip' : f.topTip));
+      rows.add(kv(
+        'Home / Draw / Away',
+        '${f.homeWinProb.round()}% / ${f.drawProb.round()}% / ${f.awayWinProb.round()}%',
+      ));
+    } else {
+      rows.add(const Text(
+        'Analysis pending or unavailable',
+        style: TextStyle(
+            fontSize: 12, fontStyle: FontStyle.italic, color: Colors.grey),
+      ));
+    }
+    if (has(f.over15Goals)) rows.add(kv('Over 1.5 goals', f.over15Goals));
+    if (has(f.over25Goals)) rows.add(kv('Over 2.5 goals', f.over25Goals));
+    if (has(f.under35Goals)) rows.add(kv('Under 3.5 goals', f.under35Goals));
+    if (has(f.btts)) rows.add(kv('Both teams to score', f.btts));
+    if (f.homeForm.isNotEmpty) {
+      rows.add(kv('${f.homeTeam} form', f.homeForm.join(' ')));
+    }
+    if (f.awayForm.isNotEmpty) {
+      rows.add(kv('${f.awayTeam} form', f.awayForm.join(' ')));
+    }
+    if (f.odds > 0) rows.add(kv('Home win odds', f.odds.toStringAsFixed(2)));
+
+    return Theme(
+      data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+      child: ExpansionTile(
+        tilePadding: EdgeInsets.zero,
+        childrenPadding: const EdgeInsets.only(bottom: 6),
+        title: const Text(
+          'Analysis for this match',
+          style: TextStyle(
+              fontSize: 13, fontWeight: FontWeight.bold, color: _teal),
+        ),
+        children: rows,
+      ),
+    );
+  }
+
   Future<void> _addBet() async {
-    final Future<void>? pendingLoad =
-        _fixtures.isEmpty ? _loadFixtures() : null;
+    // Fixtures arrive in the background: the dialog opens at once and the
+    // fixture list fills in by itself as soon as the fetch finishes.
+    final Future<void>? pendingLoad = _fixtures.isEmpty ? _loadFixtures() : null;
     bool fixturesLoading = pendingLoad != null;
     bool dialogOpen = true;
     StateSetter? refreshDialog;
@@ -1088,17 +1191,40 @@ class _BankrollTabState extends State<BankrollTab>
       if (dialogOpen) refreshDialog?.call(() {});
     });
 
-    final matchCtl = TextEditingController();
-    final betTypeCtl = TextEditingController();
-    final stakeCtl = TextEditingController();
-    final oddsCtl = TextEditingController();
-    bool isMultibet = false;
-    bool editMatchManually = false;
-    bool editPickManually = false;
-    FixtureModel? selectedFixture;
-    String? selectedOutcome;
-    String? selectedBetType;
-    final List<String> multiLegs = [];
+    // Restore the unfinished draft, if there is one.
+    final matchCtl = TextEditingController(text: BetDraft.match);
+    final betTypeCtl = TextEditingController(text: BetDraft.pick);
+    final stakeCtl = TextEditingController(text: BetDraft.stake);
+    final oddsCtl = TextEditingController(text: BetDraft.odds);
+    bool isMultibet = BetDraft.isMultibet;
+    bool editMatchManually = BetDraft.editMatchManually;
+    bool editPickManually = BetDraft.editPickManually;
+    String? selectedFixtureKey = BetDraft.fixtureKey;
+    String? selectedOutcome = BetDraft.outcome;
+    String? selectedBetType = BetDraft.betType;
+    final List<String> multiLegs = List<String>.of(BetDraft.legs);
+    String? formError;
+
+    void saveDraft() {
+      BetDraft.isMultibet = isMultibet;
+      BetDraft.fixtureKey = selectedFixtureKey;
+      BetDraft.betType = selectedBetType;
+      BetDraft.outcome = selectedOutcome;
+      BetDraft.editMatchManually = editMatchManually;
+      BetDraft.editPickManually = editPickManually;
+      BetDraft.match = matchCtl.text;
+      BetDraft.pick = betTypeCtl.text;
+      BetDraft.stake = stakeCtl.text;
+      BetDraft.odds = oddsCtl.text;
+      BetDraft.legs = List<String>.of(multiLegs);
+    }
+
+    // Typing does not rebuild the dialog, so listen to the fields directly.
+    matchCtl.addListener(saveDraft);
+    betTypeCtl.addListener(saveDraft);
+    stakeCtl.addListener(saveDraft);
+    oddsCtl.addListener(saveDraft);
+
     const betTypes = [
       '1X2 (Match Result)',
       'Both Teams to Score (GG / BTTS)',
@@ -1169,20 +1295,20 @@ class _BankrollTabState extends State<BankrollTab>
           final unfinished =
               _fixtures.where((item) => !_isFixtureFinished(item)).toList();
 
+          // A reload creates new FixtureModel objects, so find the selected
+          // fixture again by its key.
           FixtureModel? currentFixture;
-          if (selectedFixture != null) {
+          if (selectedFixtureKey != null) {
             for (final f in unfinished) {
-              if (f == selectedFixture ||
-                  (f.key != null && f.key == selectedFixture!.key)) {
+              if (f.key == selectedFixtureKey) {
                 currentFixture = f;
                 break;
               }
             }
           }
 
-          final showMatchField = selectedFixture == null || editMatchManually;
-          final outcomes =
-              outcomesFor(currentFixture ?? selectedFixture, selectedBetType);
+          final showMatchField = selectedFixtureKey == null || editMatchManually;
+          final outcomes = outcomesFor(currentFixture, selectedBetType);
           final showPickField = selectedBetType == 'Custom' ||
               selectedOutcome == null ||
               selectedOutcome == 'Custom...' ||
@@ -1193,6 +1319,8 @@ class _BankrollTabState extends State<BankrollTab>
               : unfinished.isEmpty
                   ? 'No upcoming fixtures - type below'
                   : 'Choose fixture or type below';
+
+          saveDraft();
 
           return AlertDialog(
             title: const Text('Add Bet & Prediction Type'),
@@ -1221,14 +1349,14 @@ class _BankrollTabState extends State<BankrollTab>
                   if (fixturesLoading)
                     const Padding(
                       padding: EdgeInsets.only(bottom: 4),
-                      child: LinearProgressIndicator(minHeight: 2, color: _teal),
+                      child:
+                          LinearProgressIndicator(minHeight: 2, color: _teal),
                     ),
                   DropdownButtonFormField<FixtureModel>(
                     value: currentFixture,
                     isExpanded: true,
-                    decoration: const InputDecoration(
-                      labelText: 'Select Fixture',
-                    ),
+                    decoration:
+                        const InputDecoration(labelText: 'Select Fixture'),
                     hint: Text(fixtureHint),
                     items: [
                       for (final f in unfinished)
@@ -1244,7 +1372,7 @@ class _BankrollTabState extends State<BankrollTab>
                         ? null
                         : (f) {
                             setModalState(() {
-                              selectedFixture = f;
+                              selectedFixtureKey = f?.key;
                               editMatchManually = false;
                               editPickManually = false;
                               selectedOutcome = null;
@@ -1259,6 +1387,7 @@ class _BankrollTabState extends State<BankrollTab>
                             });
                           },
                   ),
+                  if (currentFixture != null) _analysisPanel(currentFixture),
                   const SizedBox(height: 8),
                   DropdownButtonFormField<String>(
                     value: selectedBetType,
@@ -1311,7 +1440,7 @@ class _BankrollTabState extends State<BankrollTab>
                       });
                     },
                   ),
-                  if (selectedFixture != null && !editMatchManually)
+                  if (selectedFixtureKey != null && !editMatchManually)
                     Align(
                       alignment: Alignment.centerRight,
                       child: TextButton(
@@ -1371,7 +1500,7 @@ class _BankrollTabState extends State<BankrollTab>
                         }
                         setModalState(() {
                           multiLegs.add('$m [$p]');
-                          selectedFixture = null;
+                          selectedFixtureKey = null;
                           selectedOutcome = null;
                           selectedBetType = null;
                           editMatchManually = false;
@@ -1409,10 +1538,23 @@ class _BankrollTabState extends State<BankrollTab>
                       labelText: 'Odds (decimal, e.g. 1.85)',
                     ),
                   ),
+                  if (formError != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 10),
+                      child: Text(
+                        formError!,
+                        style: const TextStyle(
+                            color: Colors.red,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600),
+                      ),
+                    ),
                 ],
               ),
             ),
             actions: [
+              // Cancel throws the draft away. Tapping outside the dialog or
+              // pressing back keeps it.
               TextButton(
                 onPressed: () => Navigator.pop(ctx, false),
                 child: const Text('Cancel'),
@@ -1422,7 +1564,32 @@ class _BankrollTabState extends State<BankrollTab>
                   backgroundColor: _teal,
                   foregroundColor: Colors.white,
                 ),
-                onPressed: () => Navigator.pop(ctx, true),
+                onPressed: () {
+                  // Check here, so a mistake never closes the dialog and
+                  // loses what was typed.
+                  final m = matchCtl.text.trim();
+                  final stakeVal = _parse(stakeCtl.text);
+                  final oddsVal = _parse(oddsCtl.text);
+                  final hasMatch =
+                      isMultibet ? (multiLegs.isNotEmpty || m.isNotEmpty) : m.isNotEmpty;
+
+                  String? err;
+                  if (!hasMatch) {
+                    err = isMultibet
+                        ? 'Add at least one leg (match and pick).'
+                        : 'Choose a fixture or type the match.';
+                  } else if (stakeVal == null || stakeVal <= 0) {
+                    err = 'Enter a stake above 0.';
+                  } else if (oddsVal == null || oddsVal <= 1.0) {
+                    err = 'Enter odds above 1.0.';
+                  }
+
+                  if (err != null) {
+                    setModalState(() => formError = err);
+                    return;
+                  }
+                  Navigator.pop(ctx, true);
+                },
                 child: const Text('Add & Track'),
               ),
             ],
@@ -1431,32 +1598,26 @@ class _BankrollTabState extends State<BankrollTab>
       ),
     );
 
+    // Stops a late fetch from touching the closed dialog.
     dialogOpen = false;
 
-    if (ok != true || !mounted) return;
+    if (ok == false) BetDraft.clear(); // Cancel discards the draft
+    if (ok != true || !mounted) {
+      if (mounted) setState(() {}); // show or hide the "Resume" chip
+      return;
+    }
 
     final matchName = matchCtl.text.trim();
     final betType = betTypeCtl.text.trim();
     final stake = _parse(stakeCtl.text);
     final odds = _parse(oddsCtl.text);
 
-      if (isMultibet && matchName.isNotEmpty && betType.isNotEmpty) {
-      final candidateLeg = '$matchName [$betType]';
-      if (multiLegs.isEmpty || multiLegs.last != candidateLeg) {
-        multiLegs.add(candidateLeg);
-      }
+    if (isMultibet && matchName.isNotEmpty && betType.isNotEmpty) {
+      multiLegs.add('$matchName [$betType]');
     }
 
-    final hasValidPick = isMultibet
-        ? (multiLegs.isNotEmpty || matchName.isNotEmpty)
-        : matchName.isNotEmpty;
-
-    if (!hasValidPick ||
-        stake == null ||
-        stake <= 0 ||
-        odds == null ||
-        odds <= 1.0) {
-      _snack('Enter a valid match or leg, stake above 0, and odds above 1.0');
+    if (stake == null || stake <= 0 || odds == null || odds <= 1.0) {
+      _snack('Enter a valid stake above 0 and odds above 1.0');
       return;
     }
 
@@ -1465,6 +1626,7 @@ class _BankrollTabState extends State<BankrollTab>
         : (betType.isNotEmpty ? '$matchName [$betType]' : matchName);
 
     final now = DateTime.now();
+    BetDraft.clear();
 
     setState(() {
       _bets.insert(
@@ -1475,7 +1637,7 @@ class _BankrollTabState extends State<BankrollTab>
           description: fullDescription,
           stake: stake,
           odds: odds,
-          status: 'pending',
+          status: 'pending', // auto-settled when the match finishes
         ),
       );
     });
@@ -1484,245 +1646,169 @@ class _BankrollTabState extends State<BankrollTab>
     await _autoSettleBets();
   }
 
-    Future<void> _onMenu(Bet bet, String action) async {
-    if (action == 'won' || action == 'lost') return;
-
+  Future<void> _onMenu(Bet bet, String action) async {
     setState(() {
       if (action == 'delete') {
         _bets.removeWhere((b) => b.id == bet.id);
-      } else if (action == 'void' || action == 'pending') {
+      } else {
         bet.status = action;
       }
     });
     await _saveData();
-      }
-    Map<String, dynamic> _betToMap(Bet b) {
-    return <String, dynamic>{
-      'id': b.id,
-      'date': b.date,
-      'description': b.description,
-      'stake': b.stake,
-      'odds': b.odds,
-      'status': b.status,
-    };
   }
 
-  Bet _betFromMap(Map<String, dynamic> map) {
-    final nowMs = DateTime.now().millisecondsSinceEpoch;
-    final rawId = map['id'];
-    final int id = rawId is int
-        ? rawId
-        : int.tryParse(rawId?.toString() ?? '') ?? nowMs;
+  // ----------------------------------------------------------------- widgets
+  Widget _summaryCard() {
+    final spent = _spentThisMonth;
+    final capUsed = _cap > 0 ? spent / _cap : 0.0;
+    final capColor =
+        capUsed >= 1 ? Colors.red : (capUsed >= 0.8 ? Colors.orange : _teal);
 
-    final rawStake = map['stake'];
-    final double stake = rawStake is num
-        ? rawStake.toDouble()
-        : double.tryParse(rawStake?.toString() ?? '') ?? 0.0;
-
-    final rawOdds = map['odds'];
-    final double odds = rawOdds is num
-        ? rawOdds.toDouble()
-        : double.tryParse(rawOdds?.toString() ?? '') ?? 1.0;
-
-    return Bet(
-      id: id,
-      date: map['date']?.toString() ?? DateTime.now().toIso8601String(),
-      description: map['description']?.toString() ?? '',
-      stake: stake,
-      odds: odds,
-      status: map['status']?.toString() ?? 'pending',
-    );
-  }
-      Map<String, dynamic> _slipToMap(GeneratedSlip s) {
-    final rawSelections = s.selections as List<dynamic>? ?? const [];
-    final serializedSelections = rawSelections.map((item) {
-      if (item is Map) {
-        return Map<String, dynamic>.from(item);
-      }
-      try {
-        final dynamic dynItem = item;
-        final map = dynItem.toJson();
-        if (map is Map) return Map<String, dynamic>.from(map);
-      } catch (_) {}
-      return item.toString();
-    }).toList();
-
-    return <String, dynamic>{
-      'id': s.id,
-      'title': s.title,
-      'totalOdds': s.totalOdds,
-      'selections': serializedSelections,
-      'stake': s.stake,
-      'potentialPayout': s.potentialPayout,
-      'createdAt': s.createdAt?.toIso8601String(),
-      'note': s.note,
-    };
-  }
-
-  GeneratedSlip _slipFromMap(Map<String, dynamic> map) {
-    final rawOdds = map['totalOdds'];
-    final double totalOdds = rawOdds is num
-        ? rawOdds.toDouble()
-        : double.tryParse(rawOdds?.toString() ?? '') ?? 1.0;
-
-    final rawStake = map['stake'];
-    final double stake = rawStake is num
-        ? rawStake.toDouble()
-        : double.tryParse(rawStake?.toString() ?? '') ?? 200.0;
-
-    final rawPayout = map['potentialPayout'];
-    final double? potentialPayout = rawPayout is num
-        ? rawPayout.toDouble()
-        : double.tryParse(rawPayout?.toString() ?? '');
-
-    final DateTime? createdAt = map['createdAt'] != null
-        ? DateTime.tryParse(map['createdAt'].toString())
-        : null;
-
-    return GeneratedSlip(
-      id: map['id']?.toString(),
-      title: map['title']?.toString() ?? 'Restored Slip',
-      totalOdds: totalOdds,
-      selections: List<dynamic>.from(map['selections'] as List? ?? const []),
-      stake: stake,
-      potentialPayout: potentialPayout,
-      createdAt: createdAt,
-      note: map['note']?.toString() ?? '',
-    );
-  }
-    Future<void> _exportAllBackup() async {
-    if (_bets.isEmpty && _historicalSlips.isEmpty) {
-      _snack('No bets or slips to export yet.');
-      return;
-    }
-
-    final payload = jsonEncode(<String, dynamic>{
-      'app': 'My Betting Companion',
-      'version': 1,
-      'exportedAt': DateTime.now().toIso8601String(),
-      'bets': _bets.map(_betToMap).toList(),
-      'slips': _historicalSlips.map(_slipToMap).toList(),
-    });
-
-    await Clipboard.setData(ClipboardData(text: payload));
-    if (!mounted) return;
-    _snack(
-      'Copied ${_bets.length} bet(s) and ${_historicalSlips.length} slip(s) to clipboard.',
-    );
-    }
-    Future<void> _importAllBackup() async {
-    final clipboardData = await Clipboard.getData(Clipboard.kTextPlain);
-    final controller = TextEditingController(text: clipboardData?.text ?? '');
-
-    try {
-      if (!mounted) return;
-      final confirmed = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('Restore Bets & Slips'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Paste your exported JSON backup below. Existing bets and slips with matching IDs will be skipped automatically.',
-                  style: TextStyle(fontSize: 12),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: controller,
-                  maxLines: 6,
-                  decoration: const InputDecoration(
-                    hintText: '{"bets":[...],"slips":[...]}',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Cancel'),
-            ),
-            ElevatedButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Restore'),
+    Widget line(String label, String value, {Color? color, bool bold = true}) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 3),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(label, style: const TextStyle(fontSize: 13)),
+            Text(
+              value,
+              style: TextStyle(
+                fontWeight: bold ? FontWeight.bold : FontWeight.w500,
+                color: color,
+              ),
             ),
           ],
         ),
       );
-
-      if (confirmed != true || !mounted) return;
-
-      final rawText = controller.text.trim();
-      if (rawText.isEmpty) {
-        _snack('Backup text is empty.');
-        return;
-      }
-
-      final decoded = jsonDecode(rawText);
-      if (decoded is! Map<String, dynamic>) {
-        _snack('Invalid backup format.');
-        return;
-      }
-
-      final List<dynamic> rawBets =
-          decoded['bets'] as List<dynamic>? ?? const [];
-      final List<dynamic> rawSlips =
-          decoded['slips'] as List<dynamic>? ?? const [];
-
-      final existingBetIds = _bets.map((b) => b.id).toSet();
-      final List<Bet> newBets = [];
-      for (final item in rawBets) {
-        if (item is Map) {
-          final bet = _betFromMap(Map<String, dynamic>.from(item));
-          if (bet.description.trim().isEmpty || bet.stake <= 0) continue;
-          if (existingBetIds.add(bet.id)) {
-            newBets.add(bet);
-          }
-        }
-      }
-
-      final existingSlipIds = _historicalSlips.map((s) => s.id).toSet();
-      final List<GeneratedSlip> newSlips = [];
-      for (final item in rawSlips) {
-        if (item is Map) {
-          final slip = _slipFromMap(Map<String, dynamic>.from(item));
-          if (slip.stake <= 0) continue;
-          if (existingSlipIds.add(slip.id)) {
-            newSlips.add(slip);
-          }
-        }
-      }
-
-      if (newBets.isEmpty && newSlips.isEmpty) {
-        _snack('All bets and slips from backup are already present.');
-        return;
-      }
-
-      setState(() {
-        if (newBets.isNotEmpty) _bets.insertAll(0, newBets);
-        if (newSlips.isNotEmpty) _historicalSlips.insertAll(0, newSlips);
-      });
-
-      await _saveData();
-      await _autoSettleBets();
-
-      if (!mounted) return;
-      _snack(
-        'Restored ${newBets.length} bet(s) and ${newSlips.length} slip(s).',
-      );
-    } catch (_) {
-      if (mounted) {
-        _snack('Invalid backup JSON. Check your pasted text and try again.');
-      }
-    } finally {
-      controller.dispose();
     }
-    }
-  // ----------------------------------------------------------------- widgets
+
+    return Card(
+      color: cardBg(context),
+      elevation: 1,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      child: Padding(
+        padding: const EdgeInsets.all(16.0),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Text('Bankroll (settled bets)',
+                    style: TextStyle(fontSize: 12, color: Colors.grey)),
+                Text(_ksh(_balance),
+                    style: const TextStyle(
+                        fontWeight: FontWeight.bold, fontSize: 18)),
+              ],
+            ),
+            const Divider(height: 20),
+            line('Total profit / loss', _ksh(_settledProfit),
+                color: _profitColor(_settledProfit)),
+            line('ROI', '${_roi.toStringAsFixed(1)}%',
+                color: _profitColor(_roi)),
+            line('At stake (pending)', _ksh(_pendingStake), bold: false),
+            const Divider(height: 20),
+            line('Staked this month',
+                _cap > 0 ? '${_ksh(spent)} / ${_ksh(_cap)}' : _ksh(spent),
+                color: capColor),
+            if (_cap > 0) ...[
+              const SizedBox(height: 6),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(6),
+                child: LinearProgressIndicator(
+                  value: math.min(1.0, capUsed),
+                  minHeight: 8,
+                  color: capColor,
+                  backgroundColor: lineColor(context),
+                ),
+              ),
+              if (capUsed >= 1)
+                const Padding(
+                  padding: EdgeInsets.only(top: 8),
+                  child: Text(
+                    'You have reached your monthly cap. Consider stopping for this month.',
+                    style: TextStyle(
+                        color: Colors.red,
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold),
+                  ),
+                )
+              else if (capUsed >= 0.8)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(
+                    'You have used ${(capUsed * 100).toStringAsFixed(0)}% of your monthly cap.',
+                    style: TextStyle(
+                        color: Colors.orange.shade800, fontSize: 12),
+                  ),
+                ),
+            ] else
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text('Tip: set a monthly cap in settings.',
+                    style: TextStyle(color: mutedText(context), fontSize: 11)),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _automatedSlipCard() {
+    final slip = _todaySuggestedSlip;
+    if (slip == null) return const SizedBox.shrink();
+    return Card(
+      color: cardBg(context),
+      elevation: 1,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(10),
+        side: const BorderSide(color: _teal, width: 0.8),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(14.0),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Text(
+                  '\u{1F525} Today\'s Automated Slip',
+                  style: TextStyle(
+                      fontSize: 12, fontWeight: FontWeight.bold, color: _teal),
+                ),
+                Text(
+                  '${slip.totalOdds.toStringAsFixed(2)}x',
+                  style: const TextStyle(
+                      fontWeight: FontWeight.bold, fontSize: 13, color: _teal),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              slip.title,
+              style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+            ),
+            const SizedBox(height: 8),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text('Stake: ${_ksh(slip.stake)}',
+                    style: const TextStyle(fontSize: 12)),
+                Text('Potential Win: ${_ksh(slip.potentialPayout)}',
+                    style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.green)),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   _SystemAutoStats _computeSystemAutoStats(
     List<GeneratedSlip> slips,
     List<FixtureModel> fixturesForEval,
@@ -1763,421 +1849,150 @@ class _BankrollTabState extends State<BankrollTab>
     );
   }
 
- Widget _dailySlipFlap() {
-  final slip = _todaySuggestedSlip;
-  final genSlip = _asGeneratedSlip(slip);
-  final fixturesForEval =
-      widget.fixtures.isNotEmpty ? widget.fixtures : _fixtures;
-  final eval = genSlip?.evaluateOutcome(fixturesForEval);
+  Widget _comparisonTableCard() {
+    final systemBets =
+        _bets.where((b) => b.description.contains('Accumulator')).toList();
+    final manualBets =
+        _bets.where((b) => !b.description.contains('Accumulator')).toList();
 
-  const Color safaricomGreen = Color(0xFF3AA335);
-  String statusLabel = 'DAILY SLIP';
-  Color statusColor = safaricomGreen;
-  if (eval != null && eval.isSettled) {
-    statusLabel = eval.isWon ? 'WON' : 'LOST';
-    statusColor = eval.isWon ? safaricomGreen : Colors.red.shade700;
-  }
+    final fixturesForEval =
+        widget.fixtures.isNotEmpty ? widget.fixtures : _fixtures;
+    final todaySlip = _asGeneratedSlip(_todaySuggestedSlip);
+    final List<GeneratedSlip> trackedSlips = [
+      ..._historicalSlips,
+      if (todaySlip != null) todaySlip,
+    ];
+    final autoStats = _computeSystemAutoStats(trackedSlips, fixturesForEval);
 
-  return Card(
-    color: ticketCardBg(context),
-    elevation: 1,
-    margin: const EdgeInsets.only(bottom: 12),
-    shape: RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(14),
-      side: BorderSide(color: ticketBorderColor(context), width: 1.2),
-    ),
-    child: ExpansionTile(
-      initiallyExpanded: true,
-      iconColor: _teal,
-      collapsedIconColor: _teal,
-      title: Row(
-        children: [
-          const Expanded(
-            child: Text(
-              '\u{1F525} Today\'s Generated Slip',
-              style: TextStyle(
-                  fontSize: 13, fontWeight: FontWeight.bold, color: _teal),
-            ),
-          ),
-          if (slip != null)
-            ticketStatusPill(
-              '$statusLabel \u2022 ${slip.totalOdds.toStringAsFixed(2)}x',
-              statusColor,
-            ),
-        ],
-      ),
-      subtitle: Text(
-        slip == null
-            ? 'No system slip generated for today yet'
-            : '${slip.title} \u2022 Stake: ${_ksh(slip.stake)}',
-        style: TextStyle(fontSize: 11, color: mutedText(context)),
-      ),
-      children: [
-        if (slip == null)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-            child: Text(
-              'Generate or refresh today\'s slip in the Slips tab to track daily system profit/loss here.',
-              style: TextStyle(fontSize: 12, color: mutedText(context)),
-            ),
-          )
-        else
-          Padding(
-            padding: const EdgeInsets.fromLTRB(14, 4, 14, 14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text('Stake: ${_ksh(slip.stake)}',
-                        style: const TextStyle(fontSize: 12)),
-                    Text(
-                      'Possible Win: ${_ksh(slip.potentialPayout)}',
-                      style: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.bold,
-                        color: safaricomGreen,
-                      ),
-                    ),
-                  ],
-                ),
-                if (slip.selections.isNotEmpty) ...[
-                  Divider(height: 14, color: lineColor(context)),
-                  for (int i = 0; i < slip.selections.length; i++)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 2),
-                      child: Text(
-                        '${i + 1}. ${slip.selections[i]['match'] ?? ''} '
-                        '(${slip.selections[i]['prediction'] ?? ''}) '
-                        '@ ${slip.selections[i]['odds'] ?? ''}',
-                        style: const TextStyle(fontSize: 11),
-                      ),
-                    ),
-                ],
-              ],
-            ),
-          ),
-        if (_historicalSlips.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
-            child: ExpansionTile(
-              initiallyExpanded: false,
-              iconColor: _teal,
-              collapsedIconColor: _teal,
-              title: Text(
-                'Past System Slips (${_historicalSlips.length})',
-                style: const TextStyle(
-                    fontSize: 12, fontWeight: FontWeight.w600),
-              ),
-              children: _historicalSlips
-                  .map((past) => ListTile(
-                        dense: true,
-                        title: Text(past.title,
-                            style: const TextStyle(
-                                fontSize: 12, fontWeight: FontWeight.bold)),
-                        subtitle: Text(
-                          'Stake: ${_ksh(past.stake)} \u2022 Win: ${_ksh(past.potentialPayout)}',
-                          style: const TextStyle(fontSize: 11),
-                        ),
-                        trailing: ticketStatusPill(
-                          '${past.totalOdds.toStringAsFixed(2)}x',
-                          _teal,
-                        ),
-                      ))
-                  .toList(),
-            ),
-          ),
-      ],
-    ),
-  );
-}
+    double totalStaked(List<Bet> list) => list
+        .where((b) => b.status != 'void')
+        .fold(0.0, (s, b) => s + b.stake);
 
-Widget _comparisonFlap() {
-  final systemBets =
-      _bets.where((b) => b.description.contains('Accumulator')).toList();
-  final manualBets =
-      _bets.where((b) => !b.description.contains('Accumulator')).toList();
+    double totalWon(List<Bet> list) => list
+        .where((b) => b.status == 'won')
+        .fold(0.0, (s, b) => s + b.stake + b.profit);
 
-  final fixturesForEval =
-      widget.fixtures.isNotEmpty ? widget.fixtures : _fixtures;
-  final todaySlip = _asGeneratedSlip(_todaySuggestedSlip);
-  final List<GeneratedSlip> trackedSlips = [
-    ..._historicalSlips,
-    if (todaySlip != null) todaySlip,
-  ];
-  final autoStats = _computeSystemAutoStats(trackedSlips, fixturesForEval);
+    double totalProfit(List<Bet> list) =>
+        list.fold(0.0, (s, b) => s + b.profit);
 
-  double totalStaked(List<Bet> list) => list
-      .where((b) => b.status != 'void')
-      .fold(0.0, (s, b) => s + b.stake);
+    int countStatus(List<Bet> list, String status) =>
+        list.where((b) => b.status == status).length;
 
-  double totalWon(List<Bet> list) => list
-      .where((b) => b.status == 'won')
-      .fold(0.0, (s, b) => s + b.stake + b.profit);
+    final sysStaked = totalStaked(systemBets) + autoStats.totalStaked;
+    final sysWonAmount = totalWon(systemBets) + autoStats.amountWon;
+    final sysProfit = totalProfit(systemBets) + autoStats.profitLoss;
+    final sysWins = countStatus(systemBets, 'won') + autoStats.wins;
+    final sysLosses = countStatus(systemBets, 'lost') + autoStats.losses;
 
-  double totalProfit(List<Bet> list) =>
-      list.fold(0.0, (s, b) => s + b.profit);
+    final manStaked = totalStaked(manualBets);
+    final manWonAmount = totalWon(manualBets);
+    final manProfit = totalProfit(manualBets);
+    final manWins = countStatus(manualBets, 'won');
+    final manLosses = countStatus(manualBets, 'lost');
 
-  int countStatus(List<Bet> list, String status) =>
-      list.where((b) => b.status == status).length;
+    Widget cell(String text, {TextStyle? style}) => Padding(
+          padding: const EdgeInsets.all(8.0),
+          child: Text(text, style: style ?? const TextStyle(fontSize: 11)),
+        );
 
-  final sysStaked = totalStaked(systemBets) + autoStats.totalStaked;
-  final sysWonAmount = totalWon(systemBets) + autoStats.amountWon;
-  final sysProfit = totalProfit(systemBets) + autoStats.profitLoss;
-  final sysWins = countStatus(systemBets, 'won') + autoStats.wins;
-  final sysLosses = countStatus(systemBets, 'lost') + autoStats.losses;
-
-  final manStaked = totalStaked(manualBets);
-  final manWonAmount = totalWon(manualBets);
-  final manProfit = totalProfit(manualBets);
-  final manWins = countStatus(manualBets, 'won');
-  final manLosses = countStatus(manualBets, 'lost');
-
-  const Color safaricomGreen = Color(0xFF3AA335);
-
-  Color winOrProfitColor(double v) {
-    if (v > 0) return safaricomGreen;
-    if (v < 0) return Colors.red.shade700;
-    return mutedText(context);
-  }
-
-  final double diff = sysProfit - manProfit;
-  final String appVerdict = sysProfit > 0
-      ? 'App in Profit (+${_ksh(sysProfit)})'
-      : (sysProfit < 0
-          ? 'App in Loss (${_ksh(sysProfit)})'
-          : 'App Break-Even (${_ksh(0)})');
-
-  final String vsUserSummary = diff > 0
-      ? 'App ahead of you by ${_ksh(diff)}'
-      : (diff < 0
-          ? 'You are ahead of app by ${_ksh(diff.abs())}'
-          : 'Tied with your manual P/L');
-
-  Widget cell(String text, {TextStyle? style}) => Padding(
-        padding: const EdgeInsets.all(8.0),
-        child: Text(text, style: style ?? const TextStyle(fontSize: 11)),
-      );
-
-  const headStyle = TextStyle(fontWeight: FontWeight.bold, fontSize: 11);
-  const greenStyle = TextStyle(fontSize: 11, color: safaricomGreen);
-  TextStyle profitStyle(double v) => TextStyle(
-        fontSize: 11,
-        fontWeight: FontWeight.bold,
-        color: winOrProfitColor(v),
-      );
-
-  return Card(
-    color: cardBg(context),
-    elevation: 1,
-    margin: const EdgeInsets.only(bottom: 12),
-    shape: RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(14),
-      side: BorderSide(color: lineColor(context), width: 1),
-    ),
-    child: ExpansionTile(
-      initiallyExpanded: true,
-      iconColor: _teal,
-      collapsedIconColor: _teal,
-      title: Row(
-        children: [
-          const Expanded(
-            child: Text(
-              '\u{1F4CA} App vs. User Profit & Loss',
-              style: TextStyle(
-                  fontWeight: FontWeight.bold, fontSize: 13, color: _teal),
-            ),
-          ),
-          ticketStatusPill(
-            sysProfit >= 0 ? 'PROFITABLE' : 'LOSS',
-            winOrProfitColor(sysProfit),
-          ),
-        ],
-      ),
-      subtitle: Text(
-        '$appVerdict \u2022 $vsUserSummary',
-        style: TextStyle(
+    const headStyle = TextStyle(fontWeight: FontWeight.bold, fontSize: 11);
+    const greenStyle = TextStyle(fontSize: 11, color: Colors.green);
+    TextStyle profitStyle(double v) => TextStyle(
           fontSize: 11,
-          fontWeight: FontWeight.w600,
-          color: winOrProfitColor(sysProfit),
-        ),
-      ),
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(14, 4, 14, 14),
-          child: Table(
-            columnWidths: const {
-              0: FlexColumnWidth(1.3),
-              1: FlexColumnWidth(1.0),
-              2: FlexColumnWidth(1.0),
-            },
-            border: TableBorder.all(color: lineColor(context), width: 0.7),
-            children: [
-              TableRow(
-                decoration: BoxDecoration(color: ticketCardBg(context)),
-                children: [
-                  cell('Metric', style: headStyle),
-                  cell('System (App)',
-                      style: headStyle.copyWith(color: _teal)),
-                  cell('Manual (You)', style: headStyle),
-                ],
-              ),
-              TableRow(children: [
-                cell('Total Staked'),
-                cell(_ksh(sysStaked)),
-                cell(_ksh(manStaked)),
-              ]),
-              TableRow(children: [
-                cell('Amount Won'),
-                cell(_ksh(sysWonAmount), style: greenStyle),
-                cell(_ksh(manWonAmount), style: greenStyle),
-              ]),
-              TableRow(children: [
-                cell('Profit / Loss'),
-                cell(_ksh(sysProfit), style: profitStyle(sysProfit)),
-                cell(_ksh(manProfit), style: profitStyle(manProfit)),
-              ]),
-              TableRow(children: [
-                cell('Record (W - L)'),
-                cell('$sysWins - $sysLosses'),
-                cell('$manWins - $manLosses'),
-              ]),
-            ],
-          ),
-        ),
-      ],
-    ),
-  );
-} 
-                                 
-  Widget _summaryFlap() {
-    final spent = _spentThisMonth;
-    final capUsed = _cap > 0 ? spent / _cap : 0.0;
-    final capColor =
-        capUsed >= 1 ? Colors.red : (capUsed >= 0.8 ? Colors.orange : _teal);
-
-    Widget line(String label, String value, {Color? color, bool bold = true}) {
-      return Padding(
-        padding: const EdgeInsets.symmetric(vertical: 3),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text(label, style: const TextStyle(fontSize: 13)),
-            Text(
-              value,
-              style: TextStyle(
-                fontWeight: bold ? FontWeight.bold : FontWeight.w500,
-                color: color,
-              ),
-            ),
-          ],
-        ),
-      );
-    }
+          fontWeight: FontWeight.bold,
+          color: _profitColor(v),
+        );
 
     return Card(
       color: cardBg(context),
       elevation: 1,
-      margin: const EdgeInsets.only(bottom: 12),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-      child: ExpansionTile(
-        initiallyExpanded: false,
-        iconColor: _teal,
-        collapsedIconColor: _teal,
-        title: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      child: Padding(
+        padding: const EdgeInsets.all(14.0),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text(
-              'Bankroll & Spending Cap',
-              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+              '\u{1F4CA} Performance: System vs Manual',
+              style: TextStyle(
+                  fontWeight: FontWeight.bold, fontSize: 13, color: _teal),
             ),
-            Text(
-              _ksh(_balance),
-              style: const TextStyle(
-                  fontWeight: FontWeight.bold, fontSize: 14, color: _teal),
+            const SizedBox(height: 10),
+            Table(
+              columnWidths: const {
+                0: FlexColumnWidth(1.3),
+                1: FlexColumnWidth(1.0),
+                2: FlexColumnWidth(1.0),
+              },
+              border: TableBorder.all(color: lineColor(context), width: 0.5),
+              children: [
+                TableRow(
+                  decoration:
+                      BoxDecoration(color: lineColor(context).withOpacity(0.3)),
+                  children: [
+                    cell('Metric', style: headStyle),
+                    cell('System (Auto)',
+                        style: headStyle.copyWith(color: _teal)),
+                    cell('Manual (You)', style: headStyle),
+                  ],
+                ),
+                TableRow(children: [
+                  cell('Total Staked'),
+                  cell(_ksh(sysStaked)),
+                  cell(_ksh(manStaked)),
+                ]),
+                TableRow(children: [
+                  cell('Amount Won'),
+                  cell(_ksh(sysWonAmount), style: greenStyle),
+                  cell(_ksh(manWonAmount), style: greenStyle),
+                ]),
+                TableRow(children: [
+                  cell('Profit / Loss'),
+                  cell(_ksh(sysProfit), style: profitStyle(sysProfit)),
+                  cell(_ksh(manProfit), style: profitStyle(manProfit)),
+                ]),
+                TableRow(children: [
+                  cell('Record (W - L)'),
+                  cell('$sysWins - $sysLosses'),
+                  cell('$manWins - $manLosses'),
+                ]),
+              ],
             ),
           ],
         ),
-        subtitle: Text(
-          'P/L: ${_ksh(_settledProfit)} \u2022 ROI: ${_roi.toStringAsFixed(1)}%',
-          style: TextStyle(fontSize: 11, color: _profitColor(_settledProfit)),
-        ),
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                line('Total profit / loss', _ksh(_settledProfit),
-                    color: _profitColor(_settledProfit)),
-                line('ROI', '${_roi.toStringAsFixed(1)}%',
-                    color: _profitColor(_roi)),
-                line('At stake (pending)', _ksh(_pendingStake), bold: false),
-                const Divider(height: 18),
-                line('Staked this month',
-                    _cap > 0 ? '${_ksh(spent)} / ${_ksh(_cap)}' : _ksh(spent),
-                    color: capColor),
-                if (_cap > 0) ...[
-                  const SizedBox(height: 6),
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(6),
-                    child: LinearProgressIndicator(
-                      value: math.min(1.0, capUsed),
-                      minHeight: 8,
-                      color: capColor,
-                      backgroundColor: lineColor(context),
-                    ),
-                  ),
-                ] else
-                  Padding(
-                    padding: const EdgeInsets.only(top: 6),
-                    child: Text('Tip: set a monthly cap in settings.',
-                        style:
-                            TextStyle(color: mutedText(context), fontSize: 11)),
-                  ),
-              ],
-            ),
-          ),
-        ],
       ),
     );
   }
-
  Widget _statusChip(Bet b) {
-  const Color safaricomGreen = Color(0xFF3AA335);
-  Color bg;
-  Color fg;
-  switch (b.status) {
-    case 'won':
-      bg = safaricomGreen.withOpacity(0.16);
-      fg = safaricomGreen;
-      break;
-    case 'lost':
-      bg = Colors.red.shade100;
-      fg = Colors.red.shade800;
-      break;
-    case 'void':
-      bg = Colors.blueGrey.shade100;
-      fg = Colors.blueGrey.shade700;
-      break;
-    default:
-      bg = Colors.orange.withOpacity(0.2);
-      fg = Colors.orange.shade800;
+    Color bg;
+    Color fg;
+    switch (b.status) {
+      case 'won':
+        bg = Colors.green.shade100;
+        fg = Colors.green.shade800;
+        break;
+      case 'lost':
+        bg = Colors.red.shade100;
+        fg = Colors.red.shade800;
+        break;
+      case 'void':
+        bg = Colors.blueGrey.shade100;
+        fg = Colors.blueGrey.shade700;
+        break;
+      default:
+        bg = Colors.orange.withOpacity(0.2);
+        fg = Colors.orange.shade800;
+    }
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration:
+          BoxDecoration(color: bg, borderRadius: BorderRadius.circular(6)),
+      child: Text(
+        b.status.toUpperCase(),
+        style: TextStyle(color: fg, fontSize: 10, fontWeight: FontWeight.bold),
+      ),
+    );
   }
-  return Container(
-    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-    decoration: BoxDecoration(
-      color: bg,
-      borderRadius: BorderRadius.circular(8),
-      border: Border.all(color: fg.withOpacity(0.55), width: 1),
-    ),
-    child: Text(
-      b.status.toUpperCase(),
-      style: TextStyle(color: fg, fontSize: 10, fontWeight: FontWeight.w800),
-    ),
-  );
- }
 
   int _weekOfYear(DateTime date) {
     final startOfYear = DateTime(date.year, 1, 1);
@@ -2208,7 +2023,7 @@ Widget _comparisonFlap() {
       return Padding(
         padding: const EdgeInsets.all(24),
         child: Text(
-          'No manual bets logged yet. Tap "Add Bet" to record a stake and its odds.',
+          'No bets logged yet. Tap "Add Bet" to record a stake and its odds, or view automated daily slips from the Slips tab.',
           textAlign: TextAlign.center,
           style: TextStyle(color: mutedText(context)),
         ),
@@ -2246,7 +2061,7 @@ Widget _comparisonFlap() {
               style: const TextStyle(
                   fontWeight: FontWeight.bold, fontSize: 15, color: _teal),
             ),
-            subtitle: Text('$betCount manual bets logged'),
+            subtitle: Text('$betCount bets logged'),
             children: weeks.map((weekEntry) {
               final weekNum = weekEntry.key;
               final days = weekEntry.value.entries.toList()
@@ -2313,6 +2128,8 @@ Widget _comparisonFlap() {
             PopupMenuButton<String>(
               onSelected: (v) => _onMenu(b, v),
               itemBuilder: (_) => const [
+                PopupMenuItem(value: 'won', child: Text('Mark won')),
+                PopupMenuItem(value: 'lost', child: Text('Mark lost')),
                 PopupMenuItem(value: 'void', child: Text('Mark void')),
                 PopupMenuItem(value: 'pending', child: Text('Mark pending')),
                 PopupMenuItem(value: 'delete', child: Text('Delete')),
@@ -2461,12 +2278,7 @@ Widget _comparisonFlap() {
                   IconButton(
                     tooltip: 'Lock Account',
                     icon: const Icon(Icons.lock, color: _teal),
-                    onPressed: () {
-                      setState(() {
-                        _isUnlocked = false;
-                        _pinController.clear();
-                      });
-                    },
+                    onPressed: _lockNow,
                   ),
                   IconButton(
                     tooltip: 'Settings / Change PIN',
@@ -2483,6 +2295,18 @@ Widget _comparisonFlap() {
             ],
           ),
           const SizedBox(height: 8),
+          if (BetDraft.hasContent)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: ActionChip(
+                  avatar: const Icon(Icons.edit_note, size: 18, color: _teal),
+                  label: const Text('Resume unfinished bet'),
+                  onPressed: _addBet,
+                ),
+              ),
+            ),
           Expanded(
             child: ListView(
               children: [
@@ -2493,9 +2317,12 @@ Widget _comparisonFlap() {
                   onEdit: _editProfile,
                 ),
                 const SizedBox(height: 12),
-                _dailySlipFlap(),
-                _comparisonFlap(),
-                _summaryFlap(),
+                _summaryCard(),
+                const SizedBox(height: 12),
+                _automatedSlipCard(),
+                const SizedBox(height: 8),
+                _comparisonTableCard(),
+                const SizedBox(height: 12),
                 _groupedBetsSection(),
                 const SizedBox(height: 16),
                 Text(
