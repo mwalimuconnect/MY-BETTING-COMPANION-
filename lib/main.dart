@@ -1250,13 +1250,42 @@ Future<_SlipsData> _fetch() async {
     if (fixtures.isNotEmpty) {
       await SuggestedSlipStore.refresh(fixtures);
     }
+if (fixtures.isNotEmpty) {
+  debugPrint(
+    'FIXTURES AVAILABLE FOR SLIP GENERATION: ${fixtures.length}',
+  );
 
+  await SuggestedSlipStore.refresh(fixtures);
+
+  debugPrint(
+    'REFRESH COMPLETED',
+  );
+}
+  
     // Archive yesterday's slips, then store final WON/LOST results so old
     // slips never go back to PENDING.
     await SuggestedSlipStore.archiveStaleActive();
     await _lockInResults(fixtures);
 
     final suggested = await SuggestedSlipStore.load();
+  debugPrint(
+  'LOADED SUGGESTED SLIP: ${suggested != null}',
+);
+
+if (suggested != null) {
+  debugPrint(
+    'TITLE: ${suggested.title}',
+  );
+
+  debugPrint(
+    'SELECTIONS: ${suggested.selections.length}',
+  );
+
+  debugPrint(
+    'TOTAL ODDS: ${suggested.totalOdds}',
+  );
+}
+  
     final history = await SuggestedSlipStore.loadHistory7Days();
     final powerhouse = await SuggestedSlipStore.powerhouse.load();
     final powerhouseHistory =
@@ -1536,6 +1565,10 @@ Future<_SlipsData> _fetch() async {
   String todayStr,
   List<FixtureModel> fixtures,
 ) {
+    debugPrint(
+  'HISTORY DAYS LOADED: ${history.length}',
+);
+    
   final yesterdayStr = SuggestedSlipStore.yesterdayString();
   final pastEntries = history7Days.entries
       .where((e) => e.key != todayStr)
@@ -1598,6 +1631,10 @@ Future<_SlipsData> _fetch() async {
     SuggestedSlip slip,
     List<FixtureModel> fixtures,
   ) {
+    debugPrint(
+  'SUGGESTED CARD OPENED: ${slip.title} | Odds ${slip.totalOdds} | Picks ${slip.selections.length}',
+);
+    
     final double currentStake = _customSuggestedStake ?? slip.stake;
     final double potentialPayout = slip.totalOdds * currentStake;
     final double chance = slip.totalOdds > 0 ? 100 / slip.totalOdds : 0;
