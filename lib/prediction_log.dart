@@ -479,7 +479,6 @@ class _LogEntryCard extends StatelessWidget {
     );
   }
 }
-
 //=========================
 // PredictionLog storage
 //=========================
@@ -1069,7 +1068,6 @@ Widget _statsCard(BuildContext context, List<LogEntry> entries) {
     ),
   );
 }
-
 Widget _statusChip(LogEntry entry) {
   if (!entry.settled) {
     return const Chip(
