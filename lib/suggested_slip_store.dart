@@ -734,34 +734,47 @@ class SuggestedSlip {
   }
 }
 
-class SuggestedSlipStore {
-  static const String _slipKey = 'suggested_slip_v2';
-  static const String _historyKey = 'suggested_slip_history_7d_v1';
-  static const String _notifiedDayKey = 'suggested_slip_notified_day';
+/// Builds a slip for the given day, or null when it can't.
+typedef SlipBuilder = GeneratedSlip? Function(
+  List<FixtureModel> fixtures,
+  DateTime day,
+);
 
-  /// Days of slips to keep, counting today.
+/// One daily slip with its own active slot and 7-day history. The daily
+/// accumulator, the Powerhouse slip and the Daily Single Banker each get a
+/// channel, so all three are stored, archived and settled the same way.
+class SlipChannel {
+  final String id;
+  final String slipKey;
+  final String historyKey;
+  final String notifiedDayKey;
+
+  /// Name used in the daily notification. Empty = no notification.
+  final String notifyName;
+  final SlipBuilder build;
+
+  final WriteQueue _queue = WriteQueue();
+
+  SlipChannel({
+    required this.id,
+    required this.slipKey,
+    required this.historyKey,
+    required this.notifiedDayKey,
+    required this.build,
+    this.notifyName = '',
+  });
+
   static const int keepDays = kSlipHistoryDays;
 
-  static final WriteQueue _queue = WriteQueue();
-
-  static const String note =
-      'Odds are model-implied (100 divided by win probability), not bookmaker odds. '
-      'Real bookmaker odds will be lower. No slip is guaranteed to win.';
-
   // ------------------------------------------------------------ date helpers
-  /// Today's date as YYYY-MM-DD (phone time).
-  static String todayString() => todayDayKey();
-
-  static String yesterdayString() => yesterdayDayKey();
-
-  static String _cutoffDateString() {
+  String _cutoffDateString() {
     final now = DateTime.now();
     final cutoff = DateTime(now.year, now.month, now.day)
         .subtract(Duration(days: keepDays - 1));
     return formatLocalDayKey(cutoff);
   }
 
-  static Map<String, SuggestedSlip> _prune(Map<String, SuggestedSlip> source) {
+  Map<String, SuggestedSlip> _prune(Map<String, SuggestedSlip> source) {
     final cutoff = _cutoffDateString();
     final entries = source.entries
         .where((e) => e.key.compareTo(cutoff) >= 0)
@@ -771,9 +784,9 @@ class SuggestedSlipStore {
   }
 
   // ------------------------------------------------------- history (private)
-  static Future<Map<String, SuggestedSlip>> _readHistoryRaw() async {
+  Future<Map<String, SuggestedSlip>> _readHistoryRaw() async {
     final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(_historyKey);
+    final raw = prefs.getString(historyKey);
     if (raw == null || raw.isEmpty) return {};
     final decoded = jsonDecode(raw);
     if (decoded is! Map) return {};
@@ -788,33 +801,33 @@ class SuggestedSlipStore {
     return map;
   }
 
-  static Future<void> _writeHistory(Map<String, SuggestedSlip> map) async {
+  Future<void> _writeHistory(Map<String, SuggestedSlip> map) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(
-      _historyKey,
+      historyKey,
       jsonEncode({for (final e in map.entries) e.key: e.value.toJson()}),
     );
   }
 
   // -------------------------------------------------------- history (public)
-  static Future<Map<String, SuggestedSlip>> loadHistory7Days() {
+  Future<Map<String, SuggestedSlip>> loadHistory7Days() {
     return _queue.run(() async {
       try {
         final pruned = _prune(await _readHistoryRaw());
         await _writeHistory(pruned);
         return pruned;
       } catch (e) {
-        debugPrint('Could not load suggested slip history: $e');
+        debugPrint('Could not load $id slip history: $e');
         return <String, SuggestedSlip>{};
       }
     });
   }
 
-  static Future<void> saveSlipForHistory(SuggestedSlip slip) {
+  Future<void> saveSlipForHistory(SuggestedSlip slip) {
     return _queue.run(() async {
       try {
         final history = await _readHistoryRaw();
-        final key = slip.date.isNotEmpty ? slip.date : todayString();
+        final key = slip.date.isNotEmpty ? slip.date : todayDayKey();
 
         // Re-saving the active slip must not wipe a result already stored.
         final old = history[key];
@@ -825,13 +838,13 @@ class SuggestedSlipStore {
 
         await _writeHistory(_prune(history));
       } catch (e) {
-        debugPrint('Could not save slip to history: $e');
+        debugPrint('Could not save $id slip to history: $e');
       }
     });
   }
 
   /// Stores the final result of a past slip so it keeps WON / LOST for good.
-  static Future<void> saveResult(String date, bool won) {
+  Future<void> saveResult(String date, bool won) {
     return _queue.run(() async {
       try {
         final history = await _readHistoryRaw();
@@ -840,65 +853,62 @@ class SuggestedSlipStore {
         history[date] = slip.copyWith(result: won ? 'won' : 'lost');
         await _writeHistory(_prune(history));
       } catch (e) {
-        debugPrint('Could not save slip result: $e');
+        debugPrint('Could not save $id slip result: $e');
       }
     });
   }
-
-  // ------------------------------------------------------------ active slip
-  static Future<SuggestedSlip?> load() async {
+    // ------------------------------------------------------------ active slip
+  Future<SuggestedSlip?> load() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString(_slipKey);
+      final raw = prefs.getString(slipKey);
       if (raw == null || raw.isEmpty) return null;
       final decoded = jsonDecode(raw);
       if (decoded is! Map) return null;
       return SuggestedSlip.fromJson(Map<String, dynamic>.from(decoded));
     } catch (e) {
-      debugPrint('Could not load suggested slip: $e');
+      debugPrint('Could not load $id slip: $e');
       return null;
     }
   }
 
   /// If the active slip belongs to an EARLIER day, copy it into history.
-  /// Safe to call any time (app start, opening the slips tab), so archiving
-  /// does not depend on the Fixtures tab having been opened.
-  static Future<void> archiveStaleActive() async {
+  Future<void> archiveStaleActive() async {
     final existing = await load();
     if (existing != null &&
         existing.date.isNotEmpty &&
-        existing.date.compareTo(todayString()) < 0) {
+        existing.date.compareTo(todayDayKey()) < 0) {
       await saveSlipForHistory(existing);
     }
   }
 
   /// Saves a custom stake for the active slip and updates history.
-  static Future<void> updateStake(double newStake) async {
+  Future<void> updateStake(double newStake) async {
     try {
       final prefs = await SharedPreferences.getInstance();
       final slip = await load();
       if (slip == null) return;
       final updated = slip.copyWith(stake: newStake);
-      await prefs.setString(_slipKey, jsonEncode(updated.toJson()));
+      await prefs.setString(slipKey, jsonEncode(updated.toJson()));
       // A slip prepared for tomorrow goes into history once its day arrives.
-      if (updated.date.compareTo(todayString()) <= 0) {
+      if (updated.date.compareTo(todayDayKey()) <= 0) {
         await saveSlipForHistory(updated);
       }
     } catch (e) {
-      debugPrint('Could not update suggested slip stake: $e');
+      debugPrint('Could not update $id slip stake: $e');
     }
   }
 
-  /// Builds one slip per day from the latest fixtures, archives it into
-  /// history, and sends one notification for it.
+  /// Builds this channel's slip for the day from the latest fixtures and
+  /// archives it into history.
   ///
-  /// The generator only uses matches that have not started yet, so later in
+  /// The generators only use matches that have not started yet, so later in
   /// the day there may be too few left to build today's slip. In that case
   /// tomorrow's slip is prepared instead of showing nothing.
-  static Future<void> refresh(List<FixtureModel> fixtures) async {
+  Future<void> refresh(List<FixtureModel> fixtures) async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final todayStr = todayString();
+      final todayStr = todayDayKey();
       final existing = await load();
 
       // Today's slip already exists: keep it and make sure it is in history.
@@ -915,17 +925,15 @@ class SuggestedSlipStore {
 
       final now = DateTime.now();
       String slipDate = todayStr;
-      var generated =
-          SlipGenerator.generateTargetSlip(fixtures, targetDay: now);
+      var generated = build(fixtures, now);
       if (generated == null) {
         final tomorrow = now.add(const Duration(days: 1));
-        generated =
-            SlipGenerator.generateTargetSlip(fixtures, targetDay: tomorrow);
+        generated = build(fixtures, tomorrow);
         slipDate = formatLocalDayKey(tomorrow);
       }
 
       if (generated == null) {
-        if (existing != null) await prefs.remove(_slipKey);
+        if (existing != null) await prefs.remove(slipKey);
         return;
       }
 
@@ -939,21 +947,108 @@ class SuggestedSlipStore {
         date: slipDate,
       );
 
-      await prefs.setString(_slipKey, jsonEncode(slip.toJson()));
+      await prefs.setString(slipKey, jsonEncode(slip.toJson()));
       if (slipDate == todayStr) {
         await saveSlipForHistory(slip);
       }
 
-      if (prefs.getString(_notifiedDayKey) != slipDate) {
-        await prefs.setString(_notifiedDayKey, slipDate);
-        final String when = slipDate == todayStr ? 'New daily slip' : "Tomorrow's slip";
+      if (notifyName.isNotEmpty && prefs.getString(notifiedDayKey) != slipDate) {
+        await prefs.setString(notifiedDayKey, slipDate);
+        final String when =
+            slipDate == todayStr ? 'New $notifyName' : "Tomorrow's $notifyName";
         await NotificationService.showNow(
           slip.title,
           '$when ready: ${slip.totalOdds.toStringAsFixed(2)}x. Open the Slips tab to view the picks.',
         );
       }
     } catch (e) {
-      debugPrint('Suggested slip refresh failed: $e');
+      debugPrint('Refreshing the $id slip failed: $e');
+    }
+  }
+}
+
+class SuggestedSlipStore {
+  /// Days of slips to keep, counting today.
+  static const int keepDays = kSlipHistoryDays;
+
+  static const String note =
+      'Odds are model-implied (100 divided by win probability), not bookmaker odds. '
+      'Real bookmaker odds will be lower. No slip is guaranteed to win.';
+
+  /// Optional table positions (lower-case team name -> position) used by the
+  /// Powerhouse slip to spot top-of-table teams. When null, recent form is used.
+  static Map<String, int>? tablePositions;
+
+  // ----------------------------------------------------------------- channels
+  /// The daily value accumulator.
+  static final SlipChannel daily = SlipChannel(
+    id: 'daily',
+    slipKey: 'suggested_slip_v2',
+    historyKey: 'suggested_slip_history_7d_v1',
+    notifiedDayKey: 'suggested_slip_notified_day',
+    notifyName: 'daily slip',
+    build: (fixtures, day) =>
+        SlipGenerator.generateTargetSlip(fixtures, targetDay: day),
+  );
+
+  /// Powerhouse / Top-of-Table slip: at most 5 legs, 5.0x to 10.0x.
+  static final SlipChannel powerhouse = SlipChannel(
+    id: 'powerhouse',
+    slipKey: 'powerhouse_slip_v1',
+    historyKey: 'powerhouse_slip_history_v1',
+    notifiedDayKey: 'powerhouse_slip_notified_day',
+    build: (fixtures, day) => SlipGenerator.generatePowerhouseSlip(
+      fixtures,
+      targetDay: day,
+      tablePositions: tablePositions,
+    ),
+  );
+
+  /// Daily Single Banker: one match, odds 1.90 to 2.20.
+  static final SlipChannel banker = SlipChannel(
+    id: 'banker',
+    slipKey: 'banker_slip_v1',
+    historyKey: 'banker_slip_history_v1',
+    notifiedDayKey: 'banker_slip_notified_day',
+    build: (fixtures, day) =>
+        SlipGenerator.generateDailyBanker(fixtures, targetDay: day),
+  );
+
+  static List<SlipChannel> get channels => [daily, powerhouse, banker];
+
+  // ------------------------------------------------------------ date helpers
+  /// Today's date as YYYY-MM-DD (phone time).
+  static String todayString() => todayDayKey();
+
+  static String yesterdayString() => yesterdayDayKey();
+
+  // -------------------------------------------- daily slip (existing callers)
+  static Future<SuggestedSlip?> load() => daily.load();
+
+  static Future<Map<String, SuggestedSlip>> loadHistory7Days() =>
+      daily.loadHistory7Days();
+
+  static Future<void> saveSlipForHistory(SuggestedSlip slip) =>
+      daily.saveSlipForHistory(slip);
+
+  static Future<void> saveResult(String date, bool won) =>
+      daily.saveResult(date, won);
+
+  static Future<void> updateStake(double newStake) =>
+      daily.updateStake(newStake);
+
+  // ------------------------------------------------ applies to all three slips
+  /// Moves every channel's old active slip into its history.
+  static Future<void> archiveStaleActive() async {
+    for (final c in channels) {
+      await c.archiveStaleActive();
+    }
+  }
+
+  /// Builds today's daily slip, Powerhouse slip and Daily Single Banker.
+  static Future<void> refresh(List<FixtureModel> fixtures) async {
+    for (final c in channels) {
+      await c.refresh(fixtures);
     }
   }
 }
