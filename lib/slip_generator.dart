@@ -518,7 +518,7 @@ class SlipGenerator {
 
     final double? over25 = percent(fixture.over25Goals);
     final double? over15Prob = estimateOver15(fixture);
-    final double? under35Prob = estimateUnder35(fixture);
+    final double? under45Prob = estimateUnder45(fixture);
     final double? bttsProb = percent(fixture.btts);
 
     final List<_Candidate> out = [];
