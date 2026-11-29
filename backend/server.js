@@ -6,7 +6,9 @@ const footballRoutes = require('./routes/football');
 
 app.set('trust proxy', 1);
 app.use('/api/football', footballRoutes);
+app.use('/api/insights', require('./routes/insights'));
 const PORT = process.env.PORT || 10000;
+
 
 // ---------- Environment Variables & Core Configuration ----------
 // .trim() protects against stray spaces / line breaks pasted into Render
