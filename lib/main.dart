@@ -1459,11 +1459,13 @@ if (suggested != null) {
     final away = f.awayTeam.toLowerCase();
 
     if (tipLower.contains('over 1.5')) return total > 1;
-    if (tipLower.contains('under 1.5')) return total < 1;
+    if (tipLower.contains('under 1.5')) return total < 2;
     if (tipLower.contains('over 2.5')) return total > 2;
-    if (tipLower.contains('under 2.5')) return total < 2;
+    if (tipLower.contains('under 2.5')) return total < 3;
     if (tipLower.contains('over 3.5')) return total > 3;
-    if (tipLower.contains('under 3.5')) return total < 3;
+    if (tipLower.contains('under 3.5')) return total < 4;
+    if (tipLower.contains('over 4.5')) return total > 4;
+    if (tipLower.contains('under 4.5')) return total < 5;
     if (tipLower.contains('btts') || tipLower.contains('gg')) {
       return h > 0 && a > 0;
     }
