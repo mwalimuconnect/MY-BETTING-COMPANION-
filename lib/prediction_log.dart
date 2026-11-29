@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'api_service.dart';
 import 'app_settings.dart';
 import 'fixture_model.dart';
+import 'match_intel.dart' show showMatchInsightsHub;
 import 'pick_evaluator.dart';
 import 'slip_generator.dart' show SlipGenerator;
 import 'suggested_slip_store.dart'
@@ -326,17 +327,8 @@ Widget buildProlificHeader() {
 
 /// Opens the insight dialog for a logged prediction.
 void showLogEntryInsight(BuildContext context, LogEntry entry) {
-  PredictionInsightHelper.show(
-    context,
-    '${entry.home} vs ${entry.away}',
-    entry.tip,
-    entry.tipProb,
-    league: entry.league,
-    kickoff: entry.kickoff,
-    status: entry.statusText,
-    score: entry.score,
-    detail: entry.detail,
-  );
+  // The old dialog is still reachable from the "Classic insights" button.
+  showMatchInsightsHub(context, entry: entry);
 }
 
 String _dayBucketLabel(String utcDate) {
@@ -937,7 +929,6 @@ class PredictionLog {
     }
   }
 }
-
 //=========================================================================
 // PROLIFIC SCREEN (tab, history page and breakdown card)
 // Everything below is the UI; everything above is data and logic.
@@ -1068,6 +1059,7 @@ Widget _statsCard(BuildContext context, List<LogEntry> entries) {
     ),
   );
 }
+
 Widget _statusChip(LogEntry entry) {
   if (!entry.settled) {
     return const Chip(
@@ -1440,7 +1432,6 @@ class PredictionHistoryScreen extends StatelessWidget {
     );
   }
 }
-
 //=========================================================================
 // Performance breakdown: by market, by league, and a confidence check
 //=========================================================================
