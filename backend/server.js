@@ -1149,72 +1149,8 @@ app.post('/api/access/make-admin', async (req, res) => {
 app.listen(PORT, '0.0.0.0', () => {
   console.log(`Server active on port ${PORT}`);
 });
-app.use('/api/insights', require('./routes/insights'));
 
-// --------------------------------------------------------------------- route
-router.get('/', limiter, async (req, res) => {
-  const home = String(req.query.home || '').trim();
-  const away = String(req.query.away || '').trim();
-  const league = String(req.query.league || '').trim();
-  const kickoff = String(req.query.kickoff || '').trim();
 
-  if (!home || !away || Number.isNaN(Date.parse(kickoff))) {
-    return res.status(400).json({ status: 'error', message: 'home, away and kickoff are required.' });
-  }
 
-  const key = normalize(home) + '|' + normalize(away) + '|' + kickoff.slice(0, 10);
-  const generatedAt = new Date().toISOString();
-
-  try {
-    const fx = await findFixture(home, away, kickoff);
-    if (!fx) {
-      const rep = splitReport(reportFor(key, home, away, league, kickoff));
-      return res.json({
-        status: 'unmatched',
-        generatedAt,
-        message: 'This match was not found at the data provider.',
-        briefings: rep.briefings,
-        scout: rep.scout,
-      });
-    }
-
-    let recentHome = [];
-    let recentAway = [];
-    let lastHome = null;
-    let lastAway = null;
-    try {
-      recentHome = await recentFixtures(fx.teams.home.id);
-      recentAway = await recentFixtures(fx.teams.away.id);
-      lastHome = await lastLineup(fx.teams.home.id, recentHome);
-      lastAway = await lastLineup(fx.teams.away.id, recentAway);
-    } catch (e) {
-      console.error('Recent form lookup failed:', e.message);
-    }
-
-    const out = { status: 'ok', generatedAt };
-    const parts = [
-      ['lineups', () => buildLineups(fx, kickoff, lastHome, lastAway)],
-      ['injuries', () => buildInjuries(fx, lastHome, lastAway)],
-      ['logistics', () => buildLogistics(fx, kickoff, recentHome, recentAway)],
-    ];
-    for (const [name, run] of parts) {
-      try {
-        out[name] = await run();
-      } catch (e) {
-        console.error(name + ' failed:', e.message);
-        out[name] = { status: 'unavailable' };
-      }
-    }
-    const rep = splitReport(reportFor(key, home, away, league, kickoff));
-    out.briefings = rep.briefings;
-    out.scout = rep.scout;
-    return res.json(out);
-  } catch (e) {
-    console.error('Insights failed:', e.message);
-    return res.status(200).json({ status: 'error', generatedAt, message: e.message });
-  }
-});
-
-module.exports = router;
 
 
