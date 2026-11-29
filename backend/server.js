@@ -1615,6 +1615,151 @@ function briefingFor(key, home, away, league, kickoffIso) {
     });
   return { status: 'pending' };
 }
+// ------------------------------------------- scout report + manager briefings
+// One web-research call produces both, so a match costs a single AI request.
+const reportState = new Map(); // key -> { status, data, at }
+const SCOUT_MODEL = process.env.SCOUT_MODEL || process.env.BRIEFING_MODEL || 'claude-sonnet-5-5';
+
+function trimText(x, max) {
+  return String(x == null ? '' : x).trim().slice(0, max);
+}
+
+function cleanList(list, n) {
+  return (Array.isArray(list) ? list : []).map((x) => trimText(x, 300)).filter(Boolean).slice(0, n);
+}
+
+function cleanTable(rows) {
+  return (Array.isArray(rows) ? rows : [])
+    .map((r) => ({ label: trimText(r && r.label, 40), home: trimText(r && r.home, 80), away: trimText(r && r.away, 80) }))
+    .filter((r) => r.label && (r.home || r.away))
+    .slice(0, 6);
+}
+
+function cleanSections(sections) {
+  return (Array.isArray(sections) ? sections : [])
+    .map((s) => ({
+      title: trimText(s && s.title, 60),
+      bullets: (Array.isArray(s && s.bullets) ? s.bullets : [])
+        .map((b) => ({ label: trimText(b && b.label, 60), text: trimText(b && b.text, 420) }))
+        .filter((b) => b.text)
+        .slice(0, 5),
+    }))
+    .filter((s) => s.title && s.bullets.length)
+    .slice(0, 4);
+}
+
+async function generateReport(home, away, league, kickoffIso) {
+  const today = new Date().toISOString().slice(0, 10);
+  const prompt = [
+    'You are a football scout. Research this match with web search and write a scouting report.',
+    'Match: ' + home + ' vs ' + away + (league ? ' (' + league + ')' : '') + ', kickoff ' + kickoffIso + '. Today is ' + today + '.',
+    'Rules:',
+    '- Use only facts found in search results from reliable sources (club and league sites, major sports media, stats sites). Never invent numbers, names or results. If you cannot find a fact, leave it out.',
+    '- Prefer concrete numbers (results, streaks, goals, percentages, dates). Put the key facts in **bold**.',
+    '- No betting advice and no guarantees.',
+    '- Each bullet is at most 45 words.',
+    'Return JSON only, in exactly this shape:',
+    '{"managers":{"home":["..."],"away":["..."]},',
+    ' "table":[{"label":"Form (last 5)","home":"","away":""},{"label":"Goal difference","home":"","away":""},{"label":"Top scorer","home":"","away":""},{"label":"Key creator","home":"","away":""}],',
+    ' "sections":[{"title":"Tactical Matchup & Goal Trends","bullets":[{"label":"...","text":"..."}]},',
+    '  {"title":"Team News & Predicted Lineups","bullets":[]},{"title":"Recent Head-to-Head History","bullets":[]}]}',
+    'managers: 3 to 4 bullets per team on what the manager said before the game (team news, tactics, rotation, expectations), only if a source says it, otherwise an empty list.',
+    'sections: 3 to 4 bullets each. Team News includes injuries, suspensions and the expected starting XI with formation where reported.',
+  ].join('\n');
+
+  const data = await httpJson(
+    'https://api.anthropic.com/v1/messages',
+    {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-api-key': ANTHROPIC_KEY,
+        'anthropic-version': '2023-06-01',
+      },
+      body: JSON.stringify({
+        model: SCOUT_MODEL,
+        max_tokens: 3500,
+        // Check the current web search tool version in Anthropic's docs.
+        tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 6 }],
+        messages: [{ role: 'user', content: prompt }],
+      }),
+    },
+    120000
+  );
+
+  const blocks = data.content || [];
+  const text = blocks.filter((b) => b.type === 'text').map((b) => b.text).join('\n');
+  const match = text.match(/\{[\s\S]*\}/);
+  let parsed = {};
+  if (match) {
+    try {
+      parsed = JSON.parse(match[0]);
+    } catch (e) {
+      /* keep empty */
+    }
+  }
+
+  const sources = [];
+  blocks
+    .filter((b) => b.type === 'web_search_tool_result' && Array.isArray(b.content))
+    .forEach((b) =>
+      b.content.forEach((r) => {
+        if (r.url && !sources.some((s) => s.url === r.url)) sources.push({ title: r.title || '', url: r.url });
+      })
+    );
+
+  const managers = parsed.managers || {};
+  return {
+    managers: { home: cleanList(managers.home, 4), away: cleanList(managers.away, 4) },
+    table: cleanTable(parsed.table),
+    sections: cleanSections(parsed.sections),
+    sources: sources.slice(0, 8),
+  };
+}
+
+function reportFor(key, home, away, league, kickoffIso) {
+  if (!ANTHROPIC_KEY) return { status: 'not_configured' };
+  const hoursToKickoff = (new Date(kickoffIso).getTime() - Date.now()) / HOUR;
+  const st = reportState.get(key);
+
+  if (st && st.status === 'ok') {
+    const ttl = hoursToKickoff <= 6 ? 90 * MIN : 6 * HOUR;
+    if (Date.now() - st.at < ttl || hoursToKickoff < 0) {
+      return { status: 'ok', updatedAt: new Date(st.at).toISOString(), data: st.data };
+    }
+  }
+  if (st && st.status === 'pending') return { status: 'pending' };
+  if (st && st.status === 'failed' && Date.now() - st.at < 30 * MIN) return { status: 'unavailable' };
+
+  // Reports are prepared within 3 days of kickoff, and not long after the match.
+  if (hoursToKickoff > 72 || hoursToKickoff < -3) return { status: 'unavailable' };
+
+  reportState.set(key, { status: 'pending', at: Date.now() });
+  generateReport(home, away, league, kickoffIso)
+    .then((data) => reportState.set(key, { status: 'ok', data, at: Date.now() }))
+    .catch((e) => {
+      console.error('Scout report failed:', e.message);
+      reportState.set(key, { status: 'failed', at: Date.now() });
+    });
+  return { status: 'pending' };
+}
+
+/** Turns a report into the two payload sections the app reads. */
+function splitReport(rep) {
+  if (rep.status !== 'ok') return { briefings: { status: rep.status }, scout: { status: rep.status } };
+  const d = rep.data;
+  return {
+    briefings: {
+      status: 'ok',
+      updatedAt: rep.updatedAt,
+      home: d.managers.home,
+      away: d.managers.away,
+      sources: d.sources,
+    },
+    scout: { status: 'ok', updatedAt: rep.updatedAt, table: d.table, sections: d.sections, sources: d.sources },
+  };
+}
+
 
 // --------------------------------------------------------------------- route
 router.get('/', limiter, async (req, res) => {
@@ -1633,11 +1778,13 @@ router.get('/', limiter, async (req, res) => {
   try {
     const fx = await findFixture(home, away, kickoff);
     if (!fx) {
+      const rep = splitReport(reportFor(key, home, away, league, kickoff));
       return res.json({
         status: 'unmatched',
         generatedAt,
         message: 'This match was not found at the data provider.',
-        briefings: briefingFor(key, home, away, league, kickoff),
+        briefings: rep.briefings,
+        scout: rep.scout,
       });
     }
 
@@ -1668,7 +1815,9 @@ router.get('/', limiter, async (req, res) => {
         out[name] = { status: 'unavailable' };
       }
     }
-    out.briefings = briefingFor(key, home, away, league, kickoff);
+    const rep = splitReport(reportFor(key, home, away, league, kickoff));
+    out.briefings = rep.briefings;
+    out.scout = rep.scout;
     return res.json(out);
   } catch (e) {
     console.error('Insights failed:', e.message);
@@ -1677,3 +1826,5 @@ router.get('/', limiter, async (req, res) => {
 });
 
 module.exports = router;
+
+
