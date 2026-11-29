@@ -46,8 +46,7 @@ int _teamSide(String pick, String home, String away) {
 }
 
 /// Goal lines supported, mapped to the minimum total goals for "over".
-const Map<String, int> _goalLines = {'1.5': 2, '2.5': 3, '3.5': 4};
-
+const Map<String, int> _goalLines = {'1.5': 2, '2.5': 3, '3.5': 4, '4.5': 5};
 /// Returns true if the pick won, false if it lost, or null if it cannot be
 /// judged from the final score alone (callers decide how to treat void).
 bool? evaluatePick({
@@ -98,7 +97,7 @@ bool? evaluatePick({
     return side == 1 ? h >= a : a >= h;
   }
 
-  // ---- Goals: over/under 1.5, 2.5, 3.5 ----
+  // ---- Goals: over/under 1.5, 2.5, 3.5, 4.5 ----
   for (final entry in _goalLines.entries) {
     final String line = entry.key;
     final int minForOver = entry.value;
