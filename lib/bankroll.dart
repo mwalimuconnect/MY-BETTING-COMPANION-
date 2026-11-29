@@ -1153,7 +1153,7 @@ class _BankrollTabState extends State<BankrollTab>
     }
     if (has(f.over15Goals)) rows.add(kv('Over 1.5 goals', f.over15Goals));
     if (has(f.over25Goals)) rows.add(kv('Over 2.5 goals', f.over25Goals));
-    if (has(f.under35Goals)) rows.add(kv('Under 3.5 goals', f.under35Goals));
+    if (has(f.under45Goals)) rows.add(kv('Under 4.5 goals', f.under45Goals));
     if (has(f.btts)) rows.add(kv('Both teams to score', f.btts));
     if (f.homeForm.isNotEmpty) {
       rows.add(kv('${f.homeTeam} form', f.homeForm.join(' ')));
