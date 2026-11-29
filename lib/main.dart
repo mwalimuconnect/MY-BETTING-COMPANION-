@@ -9,6 +9,7 @@ import 'notification_service.dart';
 import 'prediction_log.dart';
 import 'tables_screen.dart';
 import 'match_insights.dart';
+import 'match_intel.dart';
 import 'slip_access_manager.dart';
 import 'slip_subscription_sheet.dart';
 import 'pick_evaluator.dart';
@@ -810,7 +811,7 @@ class _FixturesTabState extends State<FixturesTab> {
     final List<Widget> items = [
       _kv('Over 1.5 goals', fixture.over15Goals),
       _kv('Over 2.5 goals', fixture.over25Goals),
-      _kv('Under 3.5 goals', fixture.under35Goals),
+      _kv('Under 4.5 goals', fixture.under45Goals),
       _kv('Both teams to score', fixture.btts),
       _kv('Card risk', fixture.cardRisk),
     ];
@@ -1015,17 +1016,21 @@ class _FixturesTabState extends State<FixturesTab> {
                 ),
               ),
           Align(
-            alignment: Alignment.centerRight,
-            child: TextButton.icon(
-              onPressed: () => showMatchInsights(context, fixture),
-              icon: const Icon(Icons.insights, size: 16),
-              label: const Text('Full insights'),
+          alignment: Alignment.centerRight,
+          child: TextButton.icon(
+            onPressed: () => showMatchInsightsHub(
+              context,
+              fixture: fixture,
+              onOpenClassic: () => showMatchInsights(context, fixture),
             ),
+            icon: const Icon(Icons.insights, size: 16),
+            label: const Text('Full insights'),
           ),
-        ],
-      ),
+        ),
+      ],
     );
-  }
+  );
+}
 
   // ---- one league flap ----------------------------------------------------
 
