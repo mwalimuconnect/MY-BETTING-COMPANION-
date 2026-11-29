@@ -403,9 +403,9 @@ class SlipGenerator {
     return o25 == null ? null : (o25 + 16.0).clamp(55.0, 88.0).toDouble();
   }
 
-  /// Under 3.5 probability: the explicit figure, or an estimate from Over 2.5.
-  static double? estimateUnder35(FixtureModel f) {
-    final double? explicit = percent(f.under35Goals);
+  /// Under 4.5 probability: the explicit figure, or an estimate from Over 2.5.
+  static double? estimateUnder45(FixtureModel f) {
+    final double? explicit = percent(f.under45Goals);
     if (explicit != null) return explicit;
     final double? o25 = percent(f.over25Goals);
     return o25 == null
