@@ -507,7 +507,7 @@ class FixtureModel {
       predictionCorrect:
           j['predictionCorrect'] is bool ? j['predictionCorrect'] as bool : null,
       over15Goals: j['over15Goals']?.toString() ?? 'N/A',
-      under35Goals: j['under35Goals']?.toString() ?? 'N/A',
+      under45Goals: j['under45Goals']?.toString() ?? 'N/A',
       firstHalfGoalsProb: _dOpt(j['firstHalfGoalsProb']),
       secondHalfGoalsProb: _dOpt(j['secondHalfGoalsProb']),
       homeCardsProb: _dOpt(j['homeCardsProb']),
