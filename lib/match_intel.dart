@@ -269,6 +269,73 @@ class LogisticsIntel {
   }
 }
 
+class ScoutRow {
+  final String label;
+  final String home;
+  final String away;
+
+  const ScoutRow({required this.label, this.home = '', this.away = ''});
+}
+
+class ScoutBullet {
+  final String label;
+  final String text;
+
+  const ScoutBullet({this.label = '', required this.text});
+}
+
+class ScoutSection {
+  final String title;
+  final List<ScoutBullet> bullets;
+
+  const ScoutSection({required this.title, this.bullets = const []});
+}
+
+/// The written scouting report: comparison table, tactical and goal trends,
+/// team news with predicted lineups, and head-to-head history.
+class ScoutReport {
+  final String status; // ok | pending | unavailable | not_configured
+  final DateTime? updatedAt;
+  final List<ScoutRow> table;
+  final List<ScoutSection> sections;
+  final List<IntelSource> sources;
+
+  const ScoutReport({
+    this.status = 'unavailable',
+    this.updatedAt,
+    this.table = const [],
+    this.sections = const [],
+    this.sources = const [],
+  });
+
+  factory ScoutReport.fromJson(Map<String, dynamic> j) => ScoutReport(
+        status: _s(j['status']).isEmpty ? 'unavailable' : _s(j['status']),
+        updatedAt: _t(j['updatedAt']),
+        table: [
+          for (final x in _l(j['table']))
+            ScoutRow(
+              label: _s(_m(x)['label']),
+              home: _s(_m(x)['home']),
+              away: _s(_m(x)['away']),
+            ),
+        ],
+        sections: [
+          for (final x in _l(j['sections']))
+            ScoutSection(
+              title: _s(_m(x)['title']),
+              bullets: [
+                for (final b in _l(_m(x)['bullets']))
+                  ScoutBullet(label: _s(_m(b)['label']), text: _s(_m(b)['text'])),
+              ],
+            ),
+        ],
+        sources: [
+          for (final x in _l(j['sources']))
+            IntelSource(title: _s(_m(x)['title']), url: _s(_m(x)['url'])),
+        ],
+      );
+}
+
 class MatchIntel {
   final String status; // ok | unmatched | error
   final DateTime? generatedAt;
@@ -277,6 +344,7 @@ class MatchIntel {
   final InjuryIntel injuries;
   final BriefingIntel briefings;
   final LogisticsIntel logistics;
+  final ScoutReport scout;
 
   const MatchIntel({
     this.status = 'error',
@@ -286,6 +354,7 @@ class MatchIntel {
     this.injuries = const InjuryIntel(),
     this.briefings = const BriefingIntel(),
     this.logistics = const LogisticsIntel(),
+    this.scout = const ScoutReport(),
   });
 
   factory MatchIntel.fromJson(Map<String, dynamic> j) => MatchIntel(
@@ -296,6 +365,7 @@ class MatchIntel {
         injuries: InjuryIntel.fromJson(_m(j['injuries'])),
         briefings: BriefingIntel.fromJson(_m(j['briefings'])),
         logistics: LogisticsIntel.fromJson(_m(j['logistics'])),
+        scout: ScoutReport.fromJson(_m(j['scout'])),
       );
 }
 
@@ -500,6 +570,7 @@ class MatchIntelService {
     return out;
   }
 }
+
 //=========================================================================
 // 3. InsightEngine: recap and self-improvement plan (no outside data needed)
 //=========================================================================
@@ -576,7 +647,7 @@ class InsightEngine {
     if (goals == null) return const [];
     final h = goals[0];
     final a = goals[1];
-    final out = <String>[];
+    final out =  <String>[];
 
     final String outcome = h > a ? 'home win' : (a > h ? 'away win' : 'draw');
     out.add('Full time: $home $h-$a $away ($outcome).');
@@ -904,7 +975,6 @@ class InsightEngine {
     return items;
   }
 }
-
 //=========================================================================
 // 4. The unified Match Insights screen
 //=========================================================================
@@ -1070,7 +1140,9 @@ class _MatchInsightsHubState extends State<MatchInsightsHub> {
     });
 
     // Manager briefings are generated on the server; check again shortly.
-    if (res.intel?.briefings.status == 'pending' && _polls < 4) {
+    final bool writing = res.intel?.scout.status == 'pending' ||
+        res.intel?.briefings.status == 'pending';
+    if (writing && _polls < 6) {
       _polls++;
       _timer?.cancel();
       _timer = Timer(const Duration(seconds: 15), () {
@@ -1078,7 +1150,8 @@ class _MatchInsightsHubState extends State<MatchInsightsHub> {
       });
     }
   }
-    // --------------------------------------------------------------- helpers
+
+  // --------------------------------------------------------------- helpers
   String _stamp(DateTime? dt) {
     if (dt == null) return '';
     final d = dt.toLocal();
@@ -1322,6 +1395,147 @@ class _MatchInsightsHubState extends State<MatchInsightsHub> {
   // ----------------------------------------------------------- pre-match
   MatchIntel? get _intel => _result?.intel;
 
+  /// Text with **bold** parts, as the scout report writes its key facts.
+  Widget _rich(String text, {double size = 12.5}) {
+    final parts = text.split('**');
+    return Text.rich(
+      TextSpan(
+        style: TextStyle(
+          fontSize: size,
+          height: 1.4,
+          color: Theme.of(context).textTheme.bodyMedium?.color,
+        ),
+        children: [
+          for (var i = 0; i < parts.length; i++)
+            TextSpan(
+              text: parts[i],
+              style: i.isOdd ? const TextStyle(fontWeight: FontWeight.bold) : null,
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _sourceChips(List<IntelSource> sources) {
+    final hosts = <String>[];
+    for (final s in sources) {
+      final h = Uri.tryParse(s.url)?.host.replaceFirst('www.', '') ?? '';
+      if (h.isNotEmpty && !hosts.contains(h)) hosts.add(h);
+    }
+    if (hosts.isEmpty) return const SizedBox.shrink();
+    return Wrap(
+      spacing: 6,
+      runSpacing: 6,
+      children: [
+        for (final h in hosts.take(8))
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+            decoration: BoxDecoration(
+              color: mutedText(context).withOpacity(0.12),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Text(h, style: TextStyle(fontSize: 10.5, color: mutedText(context))),
+          ),
+      ],
+    );
+  }
+
+  Widget _scoutCard() {
+    final intel = _intel;
+    final sc = intel?.scout;
+    Widget body;
+    Widget? badge;
+
+    if (_loading && intel == null) {
+      body = _spinnerRow('Preparing the scout report...');
+    } else if (sc == null) {
+      body = _empty(Icons.cloud_off, _result?.error ?? 'The scout report could not be loaded.');
+    } else if (sc.status == 'pending') {
+      body = _spinnerRow('Scouts are researching this match. This takes about a minute...');
+      badge = _badge('WORKING', Colors.orange);
+    } else if (sc.status == 'not_configured') {
+      body = _empty(Icons.settings_outlined,
+          'Scout reports are switched off on the server (it needs an AI key).');
+    } else if (sc.status != 'ok' || (sc.sections.isEmpty && sc.table.isEmpty)) {
+      body = _empty(Icons.search_off,
+          'No scout report yet. Reports are prepared within 3 days of kickoff.');
+    } else {
+      badge = _badge('AI SCOUT', _teal);
+      body = Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (sc.table.isNotEmpty)
+            Table(
+              columnWidths: const {
+                0: FlexColumnWidth(2.2),
+                1: FlexColumnWidth(3),
+                2: FlexColumnWidth(3),
+              },
+              children: [
+                TableRow(children: [
+                  const SizedBox.shrink(),
+                  _cell(_s.home, bold: true),
+                  _cell(_s.away, bold: true),
+                ]),
+                for (final r in sc.table)
+                  TableRow(children: [
+                    _cell(r.label, muted: true),
+                    _cell(r.home),
+                    _cell(r.away),
+                  ]),
+              ],
+            ),
+          for (final sec in sc.sections) ...[
+            const SizedBox(height: 14),
+            Text(
+              sec.title,
+              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: _teal),
+            ),
+            const SizedBox(height: 4),
+            for (final b in sec.bullets)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Padding(
+                      padding: EdgeInsets.only(top: 6, right: 8),
+                      child: Icon(Icons.circle, size: 6, color: _teal),
+                    ),
+                    Expanded(
+                      child: _rich(b.label.isNotEmpty ? '**${b.label}:** ${b.text}' : b.text),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+          const SizedBox(height: 10),
+          _sourceChips(sc.sources),
+          const SizedBox(height: 6),
+          Text(
+            'Written automatically from web reports. It can be incomplete or wrong, so check the sources.',
+            style: TextStyle(fontSize: 10.5, color: mutedText(context)),
+          ),
+        ],
+      );
+    }
+    return _card(title: 'Scout report', badge: badge, child: body);
+  }
+
+  Widget _cell(String text, {bool bold = false, bool muted = false}) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 2),
+      child: Text(
+        text,
+        style: TextStyle(
+          fontSize: 12,
+          fontWeight: bold ? FontWeight.bold : FontWeight.normal,
+          color: muted ? mutedText(context) : null,
+        ),
+      ),
+    );
+  }
+  
   Widget _lineupsCard() {
     final intel = _intel;
     final lu = intel?.lineups;
@@ -1626,7 +1840,8 @@ class _MatchInsightsHubState extends State<MatchInsightsHub> {
     }
     return _card(title: 'Travel & schedule', child: body);
   }
-    // ------------------------------------------------------------ prediction
+
+  // ------------------------------------------------------------ prediction
   Widget _predictionCard() {
     final e = _entry;
     final f = _s.fixture;
@@ -1821,8 +2036,7 @@ class _MatchInsightsHubState extends State<MatchInsightsHub> {
         ],
       ),
     );
-  }
-
+  }  
   // ----------------------------------------------------------------- build
   @override
   Widget build(BuildContext context) {
@@ -1851,6 +2065,7 @@ class _MatchInsightsHubState extends State<MatchInsightsHub> {
         children: [
           _headerCard(),
           _sectionTitle('PRE-MATCH INTEL', stamp: _intel?.generatedAt),
+          _scoutCard(),
           _lineupsCard(),
           _injuriesCard(),
           _briefingsCard(),
