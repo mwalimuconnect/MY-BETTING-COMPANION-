@@ -93,7 +93,7 @@ class FixtureModel {
 
   // Extended market fields (parsed if sent by backend, otherwise null/empty)
   final String over15Goals;
-  final String under35Goals;
+  final String under45Goals;
   final double? firstHalfGoalsProb;
   final double? secondHalfGoalsProb;
   final double? homeCardsProb;
@@ -137,7 +137,7 @@ class FixtureModel {
     this.predictionCorrect,
     this.isSaved = false,
     this.over15Goals = 'N/A',
-    this.under35Goals = 'N/A',
+    this.under45Goals = 'N/A',
     this.firstHalfGoalsProb,
     this.secondHalfGoalsProb,
     this.homeCardsProb,
@@ -159,7 +159,7 @@ class FixtureModel {
     if (over25Goals.toUpperCase() != 'N/A' && over25Goals.trim().isNotEmpty) {
       return true;
     }
-    if (under35Goals.toUpperCase() != 'N/A' && under35Goals.trim().isNotEmpty) {
+    if (under45Goals.toUpperCase() != 'N/A' && under45Goals.trim().isNotEmpty) {
       return true;
     }
     if (btts.toUpperCase() != 'N/A' && btts.trim().isNotEmpty) {
@@ -322,11 +322,11 @@ class FixtureModel {
         tip == 'un 2.5') {
       return totalGoals < 3;
     }
-    if (normMarket == 'under 3.5' ||
-        normMarket == 'un3.5' ||
-        tip.contains('under 3.5') ||
-        tip == 'un 3.5') {
-      return totalGoals < 4;
+    if (normMarket == 'under 4.5' ||
+        normMarket == 'un4.5' ||
+        tip.contains('under 4.5') ||
+        tip == 'un 4.5') {
+      return totalGoals < 5;
     }
     if (normMarket == 'gg' ||
         normMarket == 'btts' ||
