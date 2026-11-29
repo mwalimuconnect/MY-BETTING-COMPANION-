@@ -211,7 +211,7 @@ class _FixturesTabState extends State<FixturesTab> {
     'GG',
     'Over 1.5',
     'Ov2.5',
-    'Under 3.5',
+    'Under 4.5',
     'Half with Most Goals',
     'Corner 1X2',
     'Cards 1X2',
@@ -271,8 +271,12 @@ class _FixturesTabState extends State<FixturesTab> {
         }
         return null;
 
-      case 'Under 3.5':
-        return null;
+      case 'Under 4.5':
+  if (fixture.under45Goals.isNotEmpty &&
+      fixture.under45Goals.toUpperCase() != 'N/A') {
+    return fixture.under45Goals;
+  }
+  return null;
 
       case 'Half with Most Goals':
         return null;
