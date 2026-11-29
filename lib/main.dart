@@ -1025,14 +1025,12 @@ class _FixturesTabState extends State<FixturesTab> {
             ),
             icon: const Icon(Icons.insights, size: 16),
             label: const Text('Full insights'),
-            ),
           ),
-        ],
-      ),
-    );
+        ),
+      ],
+    ),
   );
 }
-
   // ---- one league flap ----------------------------------------------------
 
   Widget _buildLeagueTile(String league, List<FixtureModel> matches) {
