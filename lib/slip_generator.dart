@@ -436,7 +436,7 @@ class SlipGenerator {
 
     if (rule.blockedMarkets.contains(normalizedMarket)) return false;
 
-    if (normalizedMarket == 'Under 3.5') {
+    if (normalizedMarket == 'Under 4.5') {
       if ((over15Prob ?? 0.0) >= 70.0) return false;
       if ((bttsProb ?? 0.0) >= 50.0) return false;
     }
