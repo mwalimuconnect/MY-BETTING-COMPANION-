@@ -190,7 +190,7 @@ class _InsightSheet extends StatelessWidget {
     final int? tipPct = fixture.tipProbInt;
     final bool hasGoalsSection = fixture.over25Goals != 'N/A' ||
         fixture.over15Goals != 'N/A' ||
-        fixture.under35Goals != 'N/A' ||
+        fixture.under45Goals != 'N/A' ||
         fixture.firstHalfGoalsProb != null ||
         fixture.secondHalfGoalsProb != null;
 
@@ -278,8 +278,8 @@ class _InsightSheet extends StatelessWidget {
                   _row('Over 1.5 goals', fixture.over15Goals),
                 if (fixture.over25Goals != 'N/A')
                   _row('Over 2.5 goals', fixture.over25Goals),
-                if (fixture.under35Goals != 'N/A')
-                  _row('Under 3.5 goals', fixture.under35Goals),
+                if (fixture.under45Goals != 'N/A')
+                  _row('Under 4.5 goals', fixture.under45Goals),
                 if (fixture.btts != 'N/A')
                   _row('Both teams to score', fixture.btts),
                 if (fixture.firstHalfGoalsProb != null || fixture.secondHalfGoalsProb != null)
