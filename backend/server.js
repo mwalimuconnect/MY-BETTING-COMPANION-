@@ -272,7 +272,7 @@ for (let i = 0; i <= MAX_GOALS; i++) {
     else pA += p;
     if (i + j >= 2) pOver15 += p;
     if (i + j >= 3) pOver += p;
-    if (i + j <= 3) pUnder35 += p;
+    if (i + j <= 4) pUnder45 += p;
     if (i > 0 && j > 0) pBtts += p;
   }
 }
@@ -307,7 +307,7 @@ for (let i = 0; i <= MAX_GOALS; i++) {
     awayWinProb,
     over15Goals: `${Math.round((pOver15 / total) * 100)}%`,
     over25Goals: `${Math.round((pOver / total) * 100)}%`,
-    under35Goals: `${Math.round((pUnder35 / total) * 100)}%`,
+    under45Goals: `${Math.round((pUnder45 / total) * 100)}%`,
     btts: `${Math.round((pBtts / total) * 100)}%`,
     topTip,
     tipProb,
@@ -431,7 +431,7 @@ try {
     awayWinProb: pred ? pred.awayWinProb : 0,
     over15Goals: pred && pred.over15Goals != null ? pred.over15Goals : 'N/A',
     over25Goals: pred && pred.over25Goals != null ? pred.over25Goals : 'N/A',
-    under35Goals: pred && pred.under35Goals != null ? pred.under35Goals : 'N/A',
+    under45Goals: pred && pred.under45Goals != null ? pred.under45Goals : 'N/A',
     btts: pred && pred.btts != null ? pred.btts : 'N/A',
     cardRisk: pred && pred.cardRisk != null ? pred.cardRisk : 'N/A',
     firstHalfGoalsProb: pred ? pred.firstHalfGoalsProb ?? null : null,
