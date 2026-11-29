@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import 'app_settings.dart';
 import 'fixture_model.dart';
+import 'slip_generator.dart';
 
 /// Opens a bottom sheet that explains why the app made its prediction for a
 /// match. Everything shown comes from the server's real data (probabilities,
-/// recent form, meetings this season). Nothing is invented.
+/// recent form, meetings this season), with a model fallback for Under 4.5
+/// when explicit server data is unavailable.
 void showMatchInsights(BuildContext context, FixtureModel fixture) {
   showModalBottomSheet<void>(
     context: context,
@@ -184,12 +186,15 @@ class _InsightSheet extends StatelessWidget {
 
     return reasons;
   }
+
   @override
   Widget build(BuildContext context) {
     final int? tipPct = fixture.tipProbInt;
+    final double? estUnder45 = SlipGenerator.estimateUnder45(fixture);
     final bool hasGoalsSection = fixture.over25Goals != 'N/A' ||
         fixture.over15Goals != 'N/A' ||
         fixture.under45Goals != 'N/A' ||
+        estUnder45 != null ||
         fixture.firstHalfGoalsProb != null ||
         fixture.secondHalfGoalsProb != null;
 
@@ -278,7 +283,9 @@ class _InsightSheet extends StatelessWidget {
                 if (fixture.over25Goals != 'N/A')
                   _row('Over 2.5 goals', fixture.over25Goals),
                 if (fixture.under45Goals != 'N/A')
-                  _row('Under 4.5 goals', fixture.under45Goals),
+                  _row('Under 4.5 goals', fixture.under45Goals)
+                else if (estUnder45 != null)
+                  _row('Under 4.5 goals (est.)', '${estUnder45.toStringAsFixed(1)}%'),
                 if (fixture.btts != 'N/A')
                   _row('Both teams to score', fixture.btts),
                 if (fixture.firstHalfGoalsProb != null || fixture.secondHalfGoalsProb != null)
