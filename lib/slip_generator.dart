@@ -197,14 +197,14 @@ class _LeagueRule {
   final Set<String> blockedMarkets;
   final Map<String, double> marketBonuses;
   final double minOver15Prob;
-  final double minUnder35Prob;
+  final double minUnder45Prob;
 
   const _LeagueRule({
     this.preferredMarkets = const {},
     this.blockedMarkets = const {},
     this.marketBonuses = const {},
     this.minOver15Prob = 73.0,
-    this.minUnder35Prob = 75.0,
+    this.minUnder45Prob = 75.0,
   });
 }
 
@@ -298,9 +298,9 @@ class SlipGenerator {
       case 'ov2.5':
       case 'over 2.5':
         return 'Ov2.5';
-      case 'under 3.5':
-      case 'un3.5':
-        return 'Under 3.5';
+      case 'under 4.5':
+      case 'un4.5':
+        return 'Under 4.5';
       default:
         return market.trim();
     }
@@ -330,7 +330,7 @@ class SlipGenerator {
       case 'Eredivisie':
         return const _LeagueRule(
           preferredMarkets: {'Over 1.5', 'Double Chance'},
-          blockedMarkets: {'Under 3.5'},
+          blockedMarkets: {'Under 4.5'},
           marketBonuses: {'Over 1.5': 6.0, 'Double Chance': 4.5},
           minOver15Prob: 73.0,
         );
@@ -338,9 +338,9 @@ class SlipGenerator {
       case 'Serie A':
         return const _LeagueRule(
           preferredMarkets: {'Over 1.5', '1X2', 'Double Chance'},
-          marketBonuses: {'Over 1.5': 5.0, '1X2': 3.5, 'Double Chance': 3.0},
+          marketBonuses: {'Over 1.5': 5.0, '1X2': 4.5, 'Double Chance': 3.0},
           minOver15Prob: 73.0,
-          minUnder35Prob: 76.0,
+          minUnder45Prob: 76.0,
         );
 
       case 'Ligue 1':
@@ -348,7 +348,7 @@ class SlipGenerator {
           preferredMarkets: {'Over 1.5', 'Double Chance'},
           marketBonuses: {'Over 1.5': 4.5, 'Double Chance': 4.0},
           minOver15Prob: 73.0,
-          minUnder35Prob: 78.0,
+          minUnder45Prob: 78.0,
         );
 
       case 'Premier League':
@@ -357,14 +357,14 @@ class SlipGenerator {
           blockedMarkets: {'1X2'},
           marketBonuses: {'Over 1.5': 4.5, 'Double Chance': 4.0},
           minOver15Prob: 73.0,
-          minUnder35Prob: 76.0,
+          minUnder45Prob: 76.0,
         );
 
       case 'Bundesliga':
         return const _LeagueRule(
           preferredMarkets: {'Double Chance', 'Ov2.5'},
-          blockedMarkets: {'Under 3.5'},
-          marketBonuses: {'Double Chance': 3.5},
+          blockedMarkets: {'Under 4.5'},
+          marketBonuses: {'Double Chance': 4.5},
           minOver15Prob: 78.0,
         );
 
@@ -373,7 +373,7 @@ class SlipGenerator {
           preferredMarkets: {'Over 1.5', 'Double Chance'},
           marketBonuses: {'Over 1.5': 3.0, 'Double Chance': 2.5},
           minOver15Prob: 73.0,
-          minUnder35Prob: 76.0,
+          minUnder45Prob: 76.0,
         );
     }
   }
@@ -626,13 +626,13 @@ class SlipGenerator {
       );
     }
 
-    // 4. Under 3.5 Goals
-    if (under35Prob != null && under35Prob >= rule.minUnder35Prob) {
+    // 4. Under 4.5 Goals
+    if (under45Prob != null && under45Prob >= rule.minUnder45Prob) {
       add(
-        market: 'Under 3.5',
-        prediction: 'Under 3.5 Goals',
-        odds: _impliedOdds(under35Prob),
-        prob: under35Prob,
+        market: 'Under 4.5',
+        prediction: 'Under 4.5 Goals',
+        odds: _impliedOdds(under45Prob),
+        prob: under45Prob,
       );
     }
 
