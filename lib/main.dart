@@ -866,7 +866,60 @@ class _FixturesTabState extends State<FixturesTab> {
 
     return items;
   }
+bool _isCheckingInsightsAccess = false;
 
+Future<void> _openInsightsWithPaymentCheck(
+  BuildContext context,
+  FixtureModel fixture,
+) async {
+  if (_isCheckingInsightsAccess) return;
+  setState(() => _isCheckingInsightsAccess = true);
+
+  try {
+    // Replace `userPhone` with your actual stored phone/account identifier variable
+    final String phone = '';
+    final Uri uri = Uri.parse(
+      'https://my-betting-companion.onrender.com/api/access/status?phone=${Uri.encodeComponent(phone)}',
+    );
+
+    final response = await http.get(uri).timeout(const Duration(seconds: 15));
+    if (!mounted) return;
+
+    if (response.statusCode == 200) {
+      final Map<String, dynamic> data =
+          jsonDecode(response.body) as Map<String, dynamic>;
+      final bool hasAccess =
+          data['hasAccess'] == true || data['isAdmin'] == true;
+
+      if (hasAccess) {
+        _showMatchInsightsHub(
+          context,
+          fixture: fixture,
+          onOpenClassic: () => _showMatchInsights(context, fixture),
+        );
+        return;
+      }
+    }
+
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Active subscription required to open Match Insights.'),
+      ),
+    );
+  } catch (e) {
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Could not verify payment status. Please try again.'),
+      ),
+    );
+  } finally {
+    if (mounted) {
+      setState(() => _isCheckingInsightsAccess = false);
+    }
+  }
+}
   Widget _buildMatchTile(FixtureModel fixture, int index) {
     final isSaved = _savedKeys.contains(fixture.key);
 
@@ -1019,22 +1072,28 @@ class _FixturesTabState extends State<FixturesTab> {
                   ),
                 ),
               ),
-          Align(
-          alignment: Alignment.centerRight,
-          child: TextButton.icon(
-            onPressed: () => showMatchInsightsHub(
-              context,
-              fixture: fixture,
-              onOpenClassic: () => showMatchInsights(context, fixture),
-            ),
-            icon: const Icon(Icons.insights, size: 16),
-            label: const Text('Full insights'),
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton.icon(
+                  onPressed: _isCheckingInsightsAccess
+                      ? null
+                      : () => _openInsightsWithPaymentCheck(context, fixture),
+                  icon: _isCheckingInsightsAccess
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.insights, size: 16),
+                  label: const Text('Full Insights'),
+                ),
+              ),
+            ],
           ),
         ),
-      ],
-    ),
-  );
-}
+      );
+    }
+
   // ---- one league flap ----------------------------------------------------
 
   Widget _buildLeagueTile(String league, List<FixtureModel> matches) {
