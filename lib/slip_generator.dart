@@ -227,7 +227,7 @@ class _LeagueRule {
     this.blockedMarkets = const {},
     this.marketBonuses = const {},
     this.minOver15Prob = 73.0,
-    this.minUnder35Prob = 75.0,
+    this.minUnder45Prob = 75.0,
   });
 }
 
@@ -395,7 +395,7 @@ class SlipGenerator {
       case 'Serie A':
         return const _LeagueRule(
           preferredMarkets: {'Over 1.5', '1X2', 'Double Chance'},
-          marketBonuses: {'Over 1.5': 5.0, '1X2': 4.5, 'Double Chance': 3.0},
+          marketBonuses: {'Over 1.5': 5.0, '1X2': 4.5, 'Double Chance': 4.0},
           minOver15Prob: 73.0,
           minUnder45Prob: 76.0,
         );
