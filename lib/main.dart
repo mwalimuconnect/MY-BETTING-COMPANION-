@@ -229,6 +229,10 @@ class _FixturesTabState extends State<FixturesTab> {
       }
     }
   }
+  void _openInsightsForFixture(BuildContext context, FixtureModel fixture) {
+    // Replace this with whatever function or Navigator.push opens your insights screen/hub
+    }
+  
   // Time window in hours before kickoff. null = All
   int? _windowHours;
   static const List<int> _windowOptions = [3, 6, 12, 24, 72];
@@ -1066,10 +1070,9 @@ class _FixturesTabState extends State<FixturesTab> {
                ),
               ),
             ],
-          ),
-        ),
-      );
-    }
+          ),    
+        );
+       }
 
   // ---- one league flap ----------------------------------------------------
 
