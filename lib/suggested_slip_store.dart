@@ -829,12 +829,34 @@ class SlipChannel {
         final history = await _readHistoryRaw();
         final key = slip.date.isNotEmpty ? slip.date : todayDayKey();
 
-        // Re-saving the active slip must not wipe a result already stored.
+        // Re-saving the active slip must not wipe results already stored,
+        // neither the slip's own nor those of its individual legs.
         final old = history[key];
-        history[key] =
-            (slip.result.isEmpty && old != null && old.result.isNotEmpty)
-                ? slip.copyWith(result: old.result)
-                : slip;
+        var next = slip;
+        if (old != null) {
+          if (next.result.isEmpty && old.result.isNotEmpty) {
+            next = next.copyWith(result: old.result);
+          }
+          if (old.selections.length == next.selections.length) {
+            final merged = <Map<String, dynamic>>[];
+            for (var i = 0; i < next.selections.length; i++) {
+              final m = Map<String, dynamic>.from(next.selections[i]);
+              final kept = old.selections[i]['legResult'];
+              if (kept != null && m['legResult'] == null) m['legResult'] = kept;
+              merged.add(m);
+            }
+            next = SuggestedSlip(
+              title: next.title,
+              totalOdds: next.totalOdds,
+              selections: merged,
+              stake: next.stake,
+              potentialPayout: next.potentialPayout,
+              date: next.date,
+              result: next.result,
+            );
+          }
+        }
+        history[key] = next;
 
         await _writeHistory(_prune(history));
       } catch (e) {
@@ -857,7 +879,39 @@ class SlipChannel {
       }
     });
   }
-    // ------------------------------------------------------------ active slip
+
+  /// Stores the final result of individual legs (index -> 'won' or 'lost') so
+  /// they stay visible after the matches leave the fixtures feed.
+  Future<void> saveLegResults(String date, Map<int, String> results) {
+    if (results.isEmpty) return Future<void>.value();
+    return _queue.run(() async {
+      try {
+        final history = await _readHistoryRaw();
+        final slip = history[date];
+        if (slip == null) return;
+        final sel = [
+          for (final s in slip.selections) Map<String, dynamic>.from(s),
+        ];
+        results.forEach((i, r) {
+          if (i >= 0 && i < sel.length) sel[i]['legResult'] = r;
+        });
+        history[date] = SuggestedSlip(
+          title: slip.title,
+          totalOdds: slip.totalOdds,
+          selections: sel,
+          stake: slip.stake,
+          potentialPayout: slip.potentialPayout,
+          date: slip.date,
+          result: slip.result,
+        );
+        await _writeHistory(_prune(history));
+      } catch (e) {
+        debugPrint('Could not save $id leg results: $e');
+      }
+    });
+  }
+
+  // ------------------------------------------------------------ active slip
   Future<SuggestedSlip?> load() async {
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -978,8 +1032,7 @@ class SuggestedSlipStore {
   /// Optional table positions (lower-case team name -> position) used by the
   /// Powerhouse slip to spot top-of-table teams. When null, recent form is used.
   static Map<String, int>? tablePositions;
-
-  // ----------------------------------------------------------------- channels
+    // ----------------------------------------------------------------- channels
   /// The daily value accumulator.
   static final SlipChannel daily = SlipChannel(
     id: 'daily',
