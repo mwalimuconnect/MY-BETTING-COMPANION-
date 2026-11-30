@@ -198,7 +198,37 @@ class _FixturesTabState extends State<FixturesTab> {
   final Set<String> _pinnedLeagues = {};
   final Map<String, int> _leagueEpoch = {};
   bool _singleOpen = false;
+  bool _isCheckingInsightsAccess = false;
 
+  Future<void> _openInsightsWithPaymentCheck(
+    BuildContext context,
+    FixtureModel fixture,
+  ) async {
+    if (_isCheckingInsightsAccess) return;
+    setState(() => _isCheckingInsightsAccess = true);
+
+    try {
+      final SlipAccessStatus status = await SlipAccessManager.checkAccess();
+      if (!context.mounted) return;
+
+      if (status.hasAccess || status.isAdmin) {
+        _openInsightsForFixture(context, fixture);
+        return;
+      }
+
+      showSlipSubscriptionSheet(context, () async {
+        final SlipAccessStatus updated = await SlipAccessManager.checkAccess();
+        if (!context.mounted) return;
+        if (updated.hasAccess || updated.isAdmin) {
+          _openInsightsForFixture(context, fixture);
+        }
+      });
+    } finally {
+      if (mounted) {
+        setState(() => _isCheckingInsightsAccess = false);
+      }
+    }
+  }
   // Time window in hours before kickoff. null = All
   int? _windowHours;
   static const List<int> _windowOptions = [3, 6, 12, 24, 72];
@@ -866,45 +896,7 @@ class _FixturesTabState extends State<FixturesTab> {
 
     return items;
   }
-bool _isCheckingInsightsAccess = false;
 
-Future<void> _openInsightsWithPaymentCheck(
-  BuildContext context,
-  FixtureModel fixture,
-) async {
-  if (_isCheckingInsightsAccess) return;
-  setState(() => _isCheckingInsightsAccess = true);
-
-  try {
-    final SlipAccessStatus status = await SlipAccessManager.checkAccess();
-    if (!context.mounted) return;
-
-    if (status.hasAccess || status.isAdmin) {
-      _showMatchInsightsHub(
-        context,
-        fixture: fixture,
-        onOpenClassic: () => _showMatchInsights(context, fixture),
-      );
-      return;
-    }
-
-    await showSlipSubscriptionSheet(context, () async {
-      final SlipAccessStatus updated = await SlipAccessManager.checkAccess();
-      if (!context.mounted) return;
-      if (updated.hasAccess || updated.isAdmin) {
-        _showMatchInsightsHub(
-          context,
-          fixture: fixture,
-          onOpenClassic: () => _showMatchInsights(context, fixture),
-        );
-      }
-    });
-  } finally {
-    if (mounted) {
-      setState(() => _isCheckingInsightsAccess = false);
-    }
-  }
-}
   Widget _buildMatchTile(FixtureModel fixture, int index) {
     final isSaved = _savedKeys.contains(fixture.key);
 
