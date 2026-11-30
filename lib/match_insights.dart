@@ -186,7 +186,6 @@ class _InsightSheet extends StatelessWidget {
 
     return reasons;
   }
-
   @override
   Widget build(BuildContext context) {
     final int? tipPct = fixture.tipProbInt;
