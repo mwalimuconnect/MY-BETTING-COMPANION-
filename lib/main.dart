@@ -1322,11 +1322,21 @@ if (suggested != null) {
     for (final channel in SuggestedSlipStore.channels) {
       final history = await channel.loadHistory7Days();
       for (final entry in history.entries) {
-        if (entry.value.result.isNotEmpty) continue;
-        final bool? won = _evaluateSuggestedSlipWon(entry.value, fixtures);
-        if (won != null) {
-          await channel.saveResult(entry.key, won);
+        final slip = entry.value;
+
+        // Store each finished leg's result.
+        final legResults = <int, String>{};
+        for (var i = 0; i < slip.selections.length; i++) {
+          if (slip.selections[i]['legResult'] != null) continue;
+          final bool? won = _legWon(slip.selections[i], fixtures);
+          if (won != null) legResults[i] = won ? 'won' : 'lost';
         }
+        await channel.saveLegResults(entry.key, legResults);
+
+        // Store the slip's final result.
+        if (slip.result.isNotEmpty) continue;
+        final bool? slipWon = _evaluateSuggestedSlipWon(slip, fixtures);
+        if (slipWon != null) await channel.saveResult(entry.key, slipWon);
       }
     }
   }
@@ -1411,42 +1421,56 @@ if (suggested != null) {
       },
     );
   }
+/// Result of one leg: the stored result first (it survives after the match
+  /// leaves the fixtures feed), otherwise worked out from the finished match.
+  bool? _legWon(Map<String, dynamic> leg, List<FixtureModel> fixtures) {
+    final stored = (leg['legResult'] ?? '').toString();
+    if (stored == 'won') return true;
+    if (stored == 'lost') return false;
+
+    final String key = (leg['fixtureKey'] ?? '').toString();
+    final String matchText = (leg['match'] ?? '').toString().toLowerCase();
+    final String tip = (leg['prediction'] ?? '').toString();
+
+    for (final f in fixtures) {
+      if (!f.effectiveIsFinished) continue;
+      final bool sameKey = key.isNotEmpty && f.key == key;
+      final bool sameNames = matchText.contains(f.homeTeam.toLowerCase()) &&
+          matchText.contains(f.awayTeam.toLowerCase());
+      if (!sameKey && !sameNames) continue;
+      return evaluatePick(
+        pick: tip,
+        home: f.homeTeam,
+        away: f.awayTeam,
+        score: f.actualScore,
+      );
+    }
+    return null; // not finished yet
+  }
+
+  Widget _legBadge(Map<String, dynamic> leg, List<FixtureModel> fixtures) {
+    final bool? won = _legWon(leg, fixtures);
+    if (won == null) return const SizedBox.shrink();
+    return ticketStatusPill(
+      won ? 'WON' : 'LOST',
+      won ? kSafaricomGreen : Colors.red.shade700,
+    );
+  }
   
-  /// true = all legs won, false = at least one leg lost, null = pending/unsettled.
+/// true = all legs won, false = at least one leg lost, null = still open.
   bool? _evaluateSuggestedSlipWon(
     SuggestedSlip slip,
     List<FixtureModel> fixtures,
   ) {
     if (slip.selections.isEmpty) return null;
-
-    bool anyPending = false;
+    var anyPending = false;
     for (final leg in slip.selections) {
-      final String matchText = (leg['match'] ?? '').toString().toLowerCase();
-      final String tipText = (leg['prediction'] ?? '').toString().toLowerCase();
-
-      FixtureModel? match;
-      for (final f in fixtures) {
-        final home = f.homeTeam.toLowerCase();
-        final away = f.awayTeam.toLowerCase();
-        if (matchText.contains(home) && matchText.contains(away)) {
-          match = f;
-          break;
-        }
-      }
-
-      if (match == null || !match.effectiveIsFinished) {
-        anyPending = true;
-        continue;
-      }
-
-      final bool? legWon = _evaluateLegAgainstFixture(match, tipText);
-      if (legWon == false) return false;
-      if (legWon == null) anyPending = true;
+      final bool? won = _legWon(leg, fixtures);
+      if (won == false) return false;
+      if (won == null) anyPending = true;
     }
-
     return anyPending ? null : true;
   }
-
   bool? _evaluateLegAgainstFixture(FixtureModel f, String tipLower) {
     final parts = f.actualScore.split(RegExp(r'\s*[-:]\s*'));
     if (parts.length != 2) return f.isPredictionWon;
@@ -1615,7 +1639,9 @@ if (suggested != null) {
                         ],
                       ),
                     ),
-                    const SizedBox(width: 8),
+                    const SizedBox(width: 6),
+                    _legBadge(slip.selections[i], fixtures),
+                    const SizedBox(width: 6),
                     Text(
                       '${slip.selections[i]['odds']}',
                       style: const TextStyle(
