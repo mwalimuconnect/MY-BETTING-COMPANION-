@@ -876,42 +876,34 @@ Future<void> _openInsightsWithPaymentCheck(
   setState(() => _isCheckingInsightsAccess = true);
 
   try {
-    // Replace `userPhone` with your actual stored phone/account identifier variable
-    final String phone = '';
-    final Uri uri = Uri.parse(
-      'https://my-betting-companion.onrender.com/api/access/status?phone=${Uri.encodeComponent(phone)}',
-    );
+    final SlipAccessStatus status = await SlipAccessManager.checkAccess();
+    if (!context.mounted) return;
 
-    final response = await http.get(uri).timeout(const Duration(seconds: 15));
-    if (!mounted) return;
+    if (status.hasAccess) {
+      _showMatchInsightsHub(
+        context,
+        fixture: fixture,
+        onOpenClassic: () => _showMatchInsights(context, fixture),
+      );
+      return;
+    }
 
-    if (response.statusCode == 200) {
-      final Map<String, dynamic> data =
-          jsonDecode(response.body) as Map<String, dynamic>;
-      final bool hasAccess =
-          data['hasAccess'] == true || data['isAdmin'] == true;
-
-      if (hasAccess) {
+    await showSlipSubscriptionSheet(context, () async {
+      final SlipAccessStatus updated = await SlipAccessManager.checkAccess();
+      if (!context.mounted) return;
+      if (updated.hasAccess) {
         _showMatchInsightsHub(
           context,
           fixture: fixture,
           onOpenClassic: () => _showMatchInsights(context, fixture),
         );
-        return;
       }
-    }
-
-    if (!context.mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Active subscription required to open Match Insights.'),
-      ),
-    );
+    });
   } catch (e) {
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
-        content: Text('Could not verify payment status. Please try again.'),
+        content: Text('Could not verify access status. Please try again.'),
       ),
     );
   } finally {
@@ -1074,19 +1066,19 @@ Future<void> _openInsightsWithPaymentCheck(
               ),
               Align(
                 alignment: Alignment.centerRight,
-                child: TextButton.icon(
-                  onPressed: _isCheckingInsightsAccess
-                      ? null
-                      : () => _openInsightsWithPaymentCheck(context, fixture),
-                  icon: _isCheckingInsightsAccess
-                      ? const SizedBox(
-                          width: 14,
-                          height: 14,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.insights, size: 16),
-                  label: const Text('Full Insights'),
-                ),
+                child:TextButton.icon(
+                onPressed: _isCheckingInsightsAccess
+                    ? null
+                    : () => _openInsightsWithPaymentCheck(context, fixture),
+                icon: _isCheckingInsightsAccess
+                    ? const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.insights, size: 16),
+                label: const Text('Full Insights'),
+               ),
               ),
             ],
           ),
