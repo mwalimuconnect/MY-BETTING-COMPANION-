@@ -229,8 +229,8 @@ class _FixturesTabState extends State<FixturesTab> {
       }
     }
   }
-  void _openInsightsForFixture(BuildContext context, FixtureModel fixture) {
-    // Replace this with whatever function or Navigator.push opens your insights screen/hub
+    void _openInsightsForFixture(BuildContext context, FixtureModel fixture) {
+    showMatchInsights(context, fixture);
     }
   
   // Time window in hours before kickoff. null = All
