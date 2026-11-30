@@ -461,7 +461,7 @@ class SlipGenerator {
   }
 
   /// Under 4.5 probability: the explicit figure, or an estimate from Over 2.5.
-  static double? estimateUnder35(FixtureModel f) {
+  static double? estimateUnder45(FixtureModel f) {
     final double? explicit = percent(f.under45Goals);
     if (explicit != null) return explicit;
     final double? o25 = percent(f.over25Goals);
