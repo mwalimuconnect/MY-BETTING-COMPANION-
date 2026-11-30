@@ -879,7 +879,7 @@ Future<void> _openInsightsWithPaymentCheck(
     final SlipAccessStatus status = await SlipAccessManager.checkAccess();
     if (!context.mounted) return;
 
-    if (status.hasAccess) {
+    if (status.hasAccess || status.isAdmin) {
       _showMatchInsightsHub(
         context,
         fixture: fixture,
@@ -891,7 +891,7 @@ Future<void> _openInsightsWithPaymentCheck(
     await showSlipSubscriptionSheet(context, () async {
       final SlipAccessStatus updated = await SlipAccessManager.checkAccess();
       if (!context.mounted) return;
-      if (updated.hasAccess) {
+      if (updated.hasAccess || updated.isAdmin) {
         _showMatchInsightsHub(
           context,
           fixture: fixture,
@@ -899,13 +899,6 @@ Future<void> _openInsightsWithPaymentCheck(
         );
       }
     });
-  } catch (e) {
-    if (!context.mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Could not verify access status. Please try again.'),
-      ),
-    );
   } finally {
     if (mounted) {
       setState(() => _isCheckingInsightsAccess = false);
