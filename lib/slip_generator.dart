@@ -53,6 +53,14 @@ class SlipEvaluation {
   bool get isLost => isSettled && !isWon;
 }
 
+/// Result of one leg: true = won, false = lost, null = not finished yet or
+/// can not be judged from the score.
+class LegEvaluation {
+  final bool? won;
+
+  const LegEvaluation(this.won);
+}
+
 /// Index fixtures by their key for fast lookup.
 Map<String, dynamic> _indexFixtures(List<dynamic> fixtures) {
   final Map<String, dynamic> map = {};
@@ -157,23 +165,38 @@ class GeneratedSlip {
   }
 
   SlipEvaluation evaluateOutcome(List<dynamic> latestFixtures) {
-    if (selections.isEmpty || !areAllMatchesSettled(latestFixtures)) {
+    if (selections.isEmpty) {
       return const SlipEvaluation(isSettled: false, isWon: false);
     }
-
     final fixtureMap = _indexFixtures(latestFixtures);
+
+    final legs = <LegEvaluation>[];
+    var allFinished = true;
+    var allWon = true;
 
     for (final sel in selections) {
       final key = (sel['fixtureKey'] ?? '').toString();
-      final match = fixtureMap[key];
-      if (match == null) {
-        return const SlipEvaluation(isSettled: false, isWon: false);
+      final match = key.isEmpty ? null : fixtureMap[key];
+      if (match == null || !_isMatchFinished(match)) {
+        legs.add(const LegEvaluation(null));
+        allFinished = false;
+        continue;
       }
-      if (!_isSelectionWon(sel, match)) {
-        return const SlipEvaluation(isSettled: true, isWon: false);
-      }
+      final bool? result = evaluatePick(
+        pick: (sel['prediction'] ?? sel['pick'] ?? '').toString(),
+        home: (match.homeTeam ?? '').toString(),
+        away: (match.awayTeam ?? '').toString(),
+        score: (match.actualScore ?? '').toString(),
+      );
+      legs.add(LegEvaluation(result));
+      if (result != true) allWon = false;
     }
-    return const SlipEvaluation(isSettled: true, isWon: true);
+
+    // The slip itself is only settled once every match has finished.
+    if (!allFinished) {
+      return SlipEvaluation(isSettled: false, isWon: false, legs: legs);
+    }
+    return SlipEvaluation(isSettled: true, isWon: allWon, legs: legs);
   }
 
   /// Delegates to the shared evaluator. Picks that can't be judged from the
@@ -197,14 +220,14 @@ class _LeagueRule {
   final Set<String> blockedMarkets;
   final Map<String, double> marketBonuses;
   final double minOver15Prob;
-  final double minUnder45Prob;
+  final double minUnder35Prob;
 
   const _LeagueRule({
     this.preferredMarkets = const {},
     this.blockedMarkets = const {},
     this.marketBonuses = const {},
     this.minOver15Prob = 73.0,
-    this.minUnder45Prob = 75.0,
+    this.minUnder35Prob = 75.0,
   });
 }
 
@@ -233,6 +256,40 @@ class _Candidate {
     this.score = 0.0,
     this.kickoffIso,
   });
+}
+
+//=================
+// SlipDiagnosis (why a slip could not be built)
+//=================
+class SlipDiagnosis {
+  final int total; // fixtures loaded
+  final int onDay; // kicking off on the day
+  final int upcoming; // not started or finished
+  final int withPrediction; // with win probabilities
+  final int bigClubs; // involving a powerhouse club
+
+  const SlipDiagnosis({
+    required this.total,
+    required this.onDay,
+    required this.upcoming,
+    required this.withPrediction,
+    required this.bigClubs,
+  });
+
+  /// One plain sentence, shown where a slip is missing.
+  String get summary {
+    if (total == 0) return 'No fixtures were loaded.';
+    if (onDay == 0) return 'Checked $total fixtures: none kick off today.';
+    if (upcoming == 0) {
+      return 'Checked $total fixtures: $onDay today, but all have started or finished.';
+    }
+    if (withPrediction == 0) {
+      return 'Checked $total fixtures: $upcoming still to play today, but none has '
+          'a prediction yet. Slips are built automatically once predictions are ready.';
+    }
+    return 'Checked $total fixtures: $upcoming still to play today, $withPrediction '
+        'with predictions ($bigClubs involve a big club). Not enough of them fit the slip rules yet.';
+  }
 }
 
 //=================
@@ -298,9 +355,9 @@ class SlipGenerator {
       case 'ov2.5':
       case 'over 2.5':
         return 'Ov2.5';
-      case 'under 4.5':
-      case 'un4.5':
-        return 'Under 4.5';
+      case 'under 3.5':
+      case 'un3.5':
+        return 'Under 3.5';
       default:
         return market.trim();
     }
@@ -330,7 +387,7 @@ class SlipGenerator {
       case 'Eredivisie':
         return const _LeagueRule(
           preferredMarkets: {'Over 1.5', 'Double Chance'},
-          blockedMarkets: {'Under 4.5'},
+          blockedMarkets: {'Under 3.5'},
           marketBonuses: {'Over 1.5': 6.0, 'Double Chance': 4.5},
           minOver15Prob: 73.0,
         );
@@ -338,9 +395,9 @@ class SlipGenerator {
       case 'Serie A':
         return const _LeagueRule(
           preferredMarkets: {'Over 1.5', '1X2', 'Double Chance'},
-          marketBonuses: {'Over 1.5': 5.0, '1X2': 4.5, 'Double Chance': 3.0},
+          marketBonuses: {'Over 1.5': 5.0, '1X2': 3.5, 'Double Chance': 3.0},
           minOver15Prob: 73.0,
-          minUnder45Prob: 76.0,
+          minUnder35Prob: 76.0,
         );
 
       case 'Ligue 1':
@@ -348,7 +405,7 @@ class SlipGenerator {
           preferredMarkets: {'Over 1.5', 'Double Chance'},
           marketBonuses: {'Over 1.5': 4.5, 'Double Chance': 4.0},
           minOver15Prob: 73.0,
-          minUnder45Prob: 78.0,
+          minUnder35Prob: 78.0,
         );
 
       case 'Premier League':
@@ -357,14 +414,14 @@ class SlipGenerator {
           blockedMarkets: {'1X2'},
           marketBonuses: {'Over 1.5': 4.5, 'Double Chance': 4.0},
           minOver15Prob: 73.0,
-          minUnder45Prob: 76.0,
+          minUnder35Prob: 76.0,
         );
 
       case 'Bundesliga':
         return const _LeagueRule(
           preferredMarkets: {'Double Chance', 'Ov2.5'},
-          blockedMarkets: {'Under 4.5'},
-          marketBonuses: {'Double Chance': 4.5},
+          blockedMarkets: {'Under 3.5'},
+          marketBonuses: {'Double Chance': 3.5},
           minOver15Prob: 78.0,
         );
 
@@ -373,7 +430,7 @@ class SlipGenerator {
           preferredMarkets: {'Over 1.5', 'Double Chance'},
           marketBonuses: {'Over 1.5': 3.0, 'Double Chance': 2.5},
           minOver15Prob: 73.0,
-          minUnder45Prob: 76.0,
+          minUnder35Prob: 76.0,
         );
     }
   }
@@ -403,9 +460,9 @@ class SlipGenerator {
     return o25 == null ? null : (o25 + 16.0).clamp(55.0, 88.0).toDouble();
   }
 
-  /// Under 4.5 probability: the explicit figure, or an estimate from Over 2.5.
-  static double? estimateUnder45(FixtureModel f) {
-    final double? explicit = percent(f.under45Goals);
+  /// Under 3.5 probability: the explicit figure, or an estimate from Over 2.5.
+  static double? estimateUnder35(FixtureModel f) {
+    final double? explicit = percent(f.under35Goals);
     if (explicit != null) return explicit;
     final double? o25 = percent(f.over25Goals);
     return o25 == null
@@ -436,7 +493,7 @@ class SlipGenerator {
 
     if (rule.blockedMarkets.contains(normalizedMarket)) return false;
 
-    if (normalizedMarket == 'Under 4.5') {
+    if (normalizedMarket == 'Under 3.5') {
       if ((over15Prob ?? 0.0) >= 70.0) return false;
       if ((bttsProb ?? 0.0) >= 50.0) return false;
     }
@@ -518,7 +575,7 @@ class SlipGenerator {
 
     final double? over25 = percent(fixture.over25Goals);
     final double? over15Prob = estimateOver15(fixture);
-    final double? under45Prob = estimateUnder45(fixture);
+    final double? under35Prob = estimateUnder35(fixture);
     final double? bttsProb = percent(fixture.btts);
 
     final List<_Candidate> out = [];
@@ -626,13 +683,13 @@ class SlipGenerator {
       );
     }
 
-    // 4. Under 4.5 Goals
-    if (under45Prob != null && under45Prob >= rule.minUnder45Prob) {
+    // 4. Under 3.5 Goals
+    if (under35Prob != null && under35Prob >= rule.minUnder35Prob) {
       add(
-        market: 'Under 4.5',
-        prediction: 'Under 4.5 Goals',
-        odds: _impliedOdds(under45Prob),
-        prob: under45Prob,
+        market: 'Under 3.5',
+        prediction: 'Under 3.5 Goals',
+        odds: _impliedOdds(under35Prob),
+        prob: under35Prob,
       );
     }
 
@@ -1059,6 +1116,37 @@ class SlipGenerator {
           ? '\u{1F4B0} Daily Single Banker'
           : '\u{1F4B0} Daily Single Banker (closest odds)',
       [pick],
+    );
+  }
+
+  /// Counts where fixtures drop out on the way to a slip, so the app can say
+  /// why a slip is missing instead of staying silent.
+  static SlipDiagnosis diagnose(List<dynamic> fixtures, DateTime day) {
+    final DateTime now = DateTime.now();
+    final bool isToday = _isSameDay(now, day);
+    var total = 0, onDay = 0, upcoming = 0, withPrediction = 0, bigClubs = 0;
+
+    for (final f in fixtures) {
+      if (f is! FixtureModel) continue;
+      total++;
+      final DateTime? ko = f.kickoff;
+      if (ko == null || !_isSameDay(ko, day)) continue;
+      onDay++;
+      if (f.effectiveIsFinished || f.effectiveIsLive) continue;
+      if (isToday && ko.isBefore(now)) continue;
+      upcoming++;
+      if (f.homeWinProb <= 0 && f.awayWinProb <= 0) continue;
+      withPrediction++;
+      if (isPowerhouseClub(f.homeTeam) || isPowerhouseClub(f.awayTeam)) {
+        bigClubs++;
+      }
+    }
+    return SlipDiagnosis(
+      total: total,
+      onDay: onDay,
+      upcoming: upcoming,
+      withPrediction: withPrediction,
+      bigClubs: bigClubs,
     );
   }
 }
