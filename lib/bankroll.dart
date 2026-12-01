@@ -446,7 +446,7 @@ class _BankrollTabState extends State<BankrollTab>
       'Over 1.5 Goals',
       'Over 2.5 Goals',
       'Under 2.5 Goals',
-      'Under 3.5 Goals',
+      'Under 4.5 Goals',
       'Custom...',
     ];
 
@@ -526,7 +526,7 @@ class _BankrollTabState extends State<BankrollTab>
       await _saveData();
     }
   }
-  
+
   // --------------------------------------------------------------- lifecycle
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
@@ -568,8 +568,7 @@ class _BankrollTabState extends State<BankrollTab>
       _pinController.clear();
     });
   }
-
-  // ----------------------------------------------------------------- storage
+    // ----------------------------------------------------------------- storage
   Future<void> _load() async {
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -963,7 +962,8 @@ class _BankrollTabState extends State<BankrollTab>
     if (v < 0) return Colors.red.shade600;
     return Colors.grey;
   }
-    // ----------------------------------------------------------------- dialogs
+
+  // ----------------------------------------------------------------- dialogs
   void _editSettings() {
     final startCtl = TextEditingController(
         text: _starting > 0 ? _starting.toStringAsFixed(2) : '');
@@ -1099,7 +1099,6 @@ class _BankrollTabState extends State<BankrollTab>
       ),
     );
   }
-
   bool _isFixtureFinished(FixtureModel f) {
     if (f.effectiveIsFinished) return true;
 
@@ -1254,7 +1253,7 @@ class _BankrollTabState extends State<BankrollTab>
             'Over 2.5 Goals',
             'Under 2.5 Goals',
             'Over 3.5 Goals',
-            'Under 3.5 Goals',
+            'Under 4.5 Goals',
           ];
         case 'Double Chance (1X / 12 / X2)':
           return [
@@ -1963,7 +1962,8 @@ class _BankrollTabState extends State<BankrollTab>
       ),
     );
   }
- Widget _statusChip(Bet b) {
+
+  Widget _statusChip(Bet b) {
     Color bg;
     Color fg;
     switch (b.status) {
@@ -2029,7 +2029,7 @@ class _BankrollTabState extends State<BankrollTab>
         ),
       );
     }
-
+   
     final Map<String, Map<int, Map<String, List<Bet>>>> grouped = {};
     for (final b in _bets) {
       final dt = DateTime.tryParse(b.date) ?? DateTime.now();
