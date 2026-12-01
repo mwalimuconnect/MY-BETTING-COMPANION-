@@ -1409,6 +1409,8 @@ if (suggested != null) {
             }
 
             final data = snap.data!;
+            final String why =
+            SlipGenerator.diagnose(data.fixtures, DateTime.now()).summary;
             final todayStr = SuggestedSlipStore.todayString();
 
             return RefreshIndicator(
@@ -1435,7 +1437,7 @@ if (suggested != null) {
                     heading: '\u{1F451} POWERHOUSE TOP-OF-TABLE (5-10X)',
                     lockedName: 'Powerhouse Slip',
                     emptyText:
-                        'No powerhouse slip yet. It appears here once matches are available.',
+                        'No powerhouse slip yet. $why'
                     slip: data.powerhouse,
                     history: data.powerhouseHistory,
                     hasAccess: hasAccess,
@@ -1446,7 +1448,7 @@ if (suggested != null) {
                     heading: '\u{1F3AF} DAILY SINGLE BANKER (1.90-2.20X)',
                     lockedName: 'Daily Single Banker',
                     emptyText:
-                        'No banker pick yet. It appears here once matches are available.',
+                        No banker pick yet. $why'
                     slip: data.banker,
                     history: data.bankerHistory,
                     hasAccess: hasAccess,
