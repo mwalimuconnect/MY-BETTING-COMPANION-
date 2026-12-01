@@ -264,7 +264,7 @@ function predictMatch(code, homeId, awayId, homeName, awayName) {
   const lambdaHome = r.avgHome * atk(h) * def(a);
   const lambdaAway = r.avgAway * atk(a) * def(h);
 
-  let pH = 0, pD = 0, pA = 0, pOver15 = 0, pOver = 0, pUnder35 = 0, pBtts = 0, total = 0;
+  let pH = 0, pD = 0, pA = 0, pOver15 = 0, pOver = 0, pUnder45 = 0, pBtts = 0, total = 0;
 for (let i = 0; i <= MAX_GOALS; i++) {
   for (let j = 0; j <= MAX_GOALS; j++) {
     const p = poisson(i, lambdaHome) * poisson(j, lambdaAway);
@@ -403,6 +403,7 @@ try {
     awayTeam
   );
 } catch (e) {
+  console.error('predictMatch failed:', code, e.message);
   pred = null;
 }
 
