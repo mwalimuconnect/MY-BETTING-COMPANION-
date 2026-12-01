@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'pick_evaluator.dart';
+
 const Color _kSafaricomGreen = Color(0xFF3AA335);
 
 class H2HEntry {
@@ -148,7 +150,7 @@ class FixtureModel {
     this.anytimeScorers = const [],
   });
 
-    /// True when the fixture has server prediction or extended market data.
+  /// True when the fixture has server prediction or extended market data.
   bool get hasAnalysis {
     if (hasPrediction || topTip.trim().isNotEmpty || tipProb > 0) {
       return true;
@@ -259,137 +261,22 @@ class FixtureModel {
     return '$dayName $dayNum $monthName, $hour:$minute EAT';
   }
 
-  /// Evaluates any market + prediction string against this finished fixture.
-  /// Returns true if won, false if lost, or null if undetermined/not finished.
+  /// Settles a pick against this finished fixture. Uses the shared evaluator
+  /// (pick_evaluator.dart), so every screen agrees on what won.
+  /// Returns true if won, false if lost, or null if it can't be judged.
   bool? evaluateMarketOutcome({
     String market = '',
     required String predictionText,
   }) {
     if (!effectiveIsFinished) return null;
-
-    final goals = parsedGoals;
-    if (goals == null) return null;
-
-    final int homeGoals = goals.$1;
-    final int awayGoals = goals.$2;
-    final int totalGoals = homeGoals + awayGoals;
-
-    final String normMarket = market.trim().toLowerCase();
-    final String tip = predictionText.trim().toLowerCase();
-    if (tip.isEmpty && normMarket.isEmpty) return null;
-
-    final String homeName = homeTeam.trim().toLowerCase();
-    final String awayName = awayTeam.trim().toLowerCase();
-
-    bool matchesTeam(String fullName) {
-      if (fullName.isEmpty) return false;
-      if (tip == fullName ||
-          tip == '$fullName win' ||
-          tip.startsWith('$fullName ') ||
-          tip.contains(fullName)) {
-        return true;
-      }
-      final List<String> tokens = fullName
-          .split(RegExp(r'\s+'))
-          .where(
-            (t) =>
-                t.length >= 4 &&
-                !{'fc', 'sc', 'cf', 'cd', 'ca', 'cr', 'afc', 'united', 'city'}
-                    .contains(t),
-          )
-          .toList();
-      return tokens.any(
-        (token) => RegExp('\\b${RegExp.escape(token)}\\b').hasMatch(tip),
-      );
-    }
-
-    // Goal markets
-    if (normMarket == 'over 1.5' ||
-        normMarket == 'ov1.5' ||
-        tip.contains('over 1.5') ||
-        tip == 'ov 1.5') {
-      return totalGoals > 1;
-    }
-    if (normMarket == 'ov2.5' ||
-        normMarket == 'over 2.5' ||
-        tip.contains('over 2.5') ||
-        tip == 'ov 2.5') {
-      return totalGoals > 2;
-    }
-    if (normMarket == 'under 2.5' ||
-        normMarket == 'un2.5' ||
-        tip.contains('under 2.5') ||
-        tip == 'un 2.5') {
-      return totalGoals < 3;
-    }
-    if (normMarket == 'under 4.5' ||
-        normMarket == 'un4.5' ||
-        tip.contains('under 4.5') ||
-        tip == 'un 4.5') {
-      return totalGoals < 5;
-    }
-    if (normMarket == 'gg' ||
-        normMarket == 'btts' ||
-        tip == 'gg' ||
-        tip == 'btts' ||
-        tip == 'btts yes' ||
-        tip.contains('btts yes') ||
-        tip.contains('both teams to score: yes')) {
-      return homeGoals > 0 && awayGoals > 0;
-    }
-    if (normMarket == 'ng' ||
-        tip == 'ng' ||
-        tip == 'btts no' ||
-        tip.contains('btts no') ||
-        tip.contains('both teams to score: no')) {
-      return homeGoals == 0 || awayGoals == 0;
-    }
-
-    // Double Chance
-    if (normMarket == 'double chance' ||
-        normMarket == 'dc' ||
-        tip.contains('double chance') ||
-        tip == '1x' ||
-        tip == 'x2' ||
-        tip == '12' ||
-        tip == 'home or draw' ||
-        tip == 'away or draw' ||
-        tip == 'home or away') {
-      if (tip == '1x' ||
-          tip == 'home or draw' ||
-          tip.contains('(1x)') ||
-          (matchesTeam(homeName) && tip.contains('or draw'))) {
-        return homeGoals >= awayGoals;
-      }
-      if (tip == 'x2' ||
-          tip == 'away or draw' ||
-          tip.contains('(x2)') ||
-          (matchesTeam(awayName) && tip.contains('draw or'))) {
-        return awayGoals >= homeGoals;
-      }
-      if (tip == '12' || tip == 'home or away' || tip.contains('(12)')) {
-        return homeGoals != awayGoals;
-      }
-    }
-
-    // 1X2 / Match Winner
-    if (tip == '1' ||
-        tip == 'home' ||
-        tip == 'home win' ||
-        matchesTeam(homeName)) {
-      return homeGoals > awayGoals;
-    }
-    if (tip == '2' ||
-        tip == 'away' ||
-        tip == 'away win' ||
-        matchesTeam(awayName)) {
-      return awayGoals > homeGoals;
-    }
-    if (tip == 'x' || tip == 'draw') {
-      return homeGoals == awayGoals;
-    }
-
-    return null;
+    final String pick =
+        predictionText.trim().isNotEmpty ? predictionText : market;
+    return evaluatePick(
+      pick: pick,
+      home: homeTeam,
+      away: awayTeam,
+      score: actualScore,
+    );
   }
 
   /// Returns true if topTip prediction won, false if lost, or null if undetermined.
@@ -450,6 +337,7 @@ class FixtureModel {
     }
     return out;
   }
+
   static DateTime? _parseTimestamp(String raw) {
     final String trimmed = raw.trim();
     if (trimmed.isEmpty) return null;
@@ -582,5 +470,3 @@ class PredictionOutcomeBadge extends StatelessWidget {
     );
   }
 }
-
-
