@@ -13,6 +13,7 @@ import 'match_intel.dart';
 import 'slip_access_manager.dart';
 import 'slip_subscription_sheet.dart';
 import 'pick_evaluator.dart';
+import 'slip_generator.dart';
 import 'suggested_slip_store.dart';
 export 'suggested_slip_store.dart';
 
@@ -1437,7 +1438,7 @@ if (suggested != null) {
                     heading: '\u{1F451} POWERHOUSE TOP-OF-TABLE (5-10X)',
                     lockedName: 'Powerhouse Slip',
                     emptyText:
-                        'No powerhouse slip yet. $why'
+                        'No powerhouse slip yet. $why',
                     slip: data.powerhouse,
                     history: data.powerhouseHistory,
                     hasAccess: hasAccess,
