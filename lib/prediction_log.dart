@@ -34,6 +34,7 @@ class PredictionInsightHelper {
     String status = '',
     String score = '',
     String detail = '',
+    VoidCallback? onFullInsights,
   }) {
     final int? confidence = (prob != null && prob > 0) ? prob : null;
     final double? fairOdds = confidence == null ? null : 100 / confidence;
@@ -138,6 +139,14 @@ class PredictionInsightHelper {
           ),
         ),
         actions: [
+          if (onFullInsights != null)
+            TextButton(
+              onPressed: () {
+                Navigator.pop(ctx);
+                onFullInsights();
+              },
+              child: const Text('Full insights'),
+            ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(
               backgroundColor: _teal,
@@ -327,8 +336,18 @@ Widget buildProlificHeader() {
 
 /// Opens the insight dialog for a logged prediction.
 void showLogEntryInsight(BuildContext context, LogEntry entry) {
-  // The old dialog is still reachable from the "Classic insights" button.
-  showMatchInsightsHub(context, entry: entry);
+  PredictionInsightHelper.show(
+    context,
+    '${entry.home} vs ${entry.away}',
+    entry.tip,
+    entry.tipProb,
+    league: entry.league,
+    kickoff: entry.kickoff,
+    status: entry.statusText,
+    score: entry.score,
+    detail: entry.detail,
+    onFullInsights: () => showMatchInsightsHub(context, entry: entry),
+  );
 }
 
 String _dayBucketLabel(String utcDate) {
@@ -929,6 +948,7 @@ class PredictionLog {
     }
   }
 }
+
 //=========================================================================
 // PROLIFIC SCREEN (tab, history page and breakdown card)
 // Everything below is the UI; everything above is data and logic.
@@ -1432,6 +1452,7 @@ class PredictionHistoryScreen extends StatelessWidget {
     );
   }
 }
+
 //=========================================================================
 // Performance breakdown: by market, by league, and a confidence check
 //=========================================================================
