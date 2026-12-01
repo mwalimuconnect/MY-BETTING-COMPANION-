@@ -1448,7 +1448,7 @@ if (suggested != null) {
                     heading: '\u{1F3AF} DAILY SINGLE BANKER (1.90-2.20X)',
                     lockedName: 'Daily Single Banker',
                     emptyText:
-                        No banker pick yet. $why'
+                         'No banker pick yet. $why',
                     slip: data.banker,
                     history: data.bankerHistory,
                     hasAccess: hasAccess,
