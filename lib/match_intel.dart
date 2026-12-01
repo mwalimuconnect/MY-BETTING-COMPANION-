@@ -570,7 +570,6 @@ class MatchIntelService {
     return out;
   }
 }
-
 //=========================================================================
 // 3. InsightEngine: recap and self-improvement plan (no outside data needed)
 //=========================================================================
@@ -647,7 +646,7 @@ class InsightEngine {
     if (goals == null) return const [];
     final h = goals[0];
     final a = goals[1];
-    final out =  <String>[];
+    final out = <String>[];
 
     final String outcome = h > a ? 'home win' : (a > h ? 'away win' : 'draw');
     out.add('Full time: $home $h-$a $away ($outcome).');
@@ -975,6 +974,7 @@ class InsightEngine {
     return items;
   }
 }
+
 //=========================================================================
 // 4. The unified Match Insights screen
 //=========================================================================
@@ -1150,8 +1150,7 @@ class _MatchInsightsHubState extends State<MatchInsightsHub> {
       });
     }
   }
-
-  // --------------------------------------------------------------- helpers
+    // --------------------------------------------------------------- helpers
   String _stamp(DateTime? dt) {
     if (dt == null) return '';
     final d = dt.toLocal();
@@ -1535,7 +1534,7 @@ class _MatchInsightsHubState extends State<MatchInsightsHub> {
       ),
     );
   }
-  
+
   Widget _lineupsCard() {
     final intel = _intel;
     final lu = intel?.lineups;
@@ -1557,7 +1556,9 @@ class _MatchInsightsHubState extends State<MatchInsightsHub> {
         Icons.cloud_off,
         intel?.status == 'unmatched'
             ? 'This match was not found at the lineup provider.'
-            : (_result?.error ?? 'Lineups could not be loaded.'),
+            : ((intel != null && intel.message.isNotEmpty)
+                ? 'Lineup provider problem: ${intel.message}'
+                : (_result?.error ?? 'Lineups could not be loaded.')),
       );
     } else if (lu == null || lu.status == 'pending') {
       final cd = _countdown();
@@ -1649,8 +1650,7 @@ class _MatchInsightsHubState extends State<MatchInsightsHub> {
       ],
     );
   }
-
-  Widget _injuriesCard() {
+ Widget _injuriesCard() {
     final intel = _intel;
     final inj = intel?.injuries;
 
@@ -2036,7 +2036,8 @@ class _MatchInsightsHubState extends State<MatchInsightsHub> {
         ],
       ),
     );
-  }  
+  }
+
   // ----------------------------------------------------------------- build
   @override
   Widget build(BuildContext context) {
@@ -2048,6 +2049,28 @@ class _MatchInsightsHubState extends State<MatchInsightsHub> {
           style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
         ),
         actions: [
+          if (widget.onOpenClassic != null || e != null)
+            IconButton(
+              tooltip: 'Classic insights',
+              icon: const Icon(Icons.insights),
+              onPressed: () {
+                if (widget.onOpenClassic != null) {
+                  widget.onOpenClassic!();
+                } else if (e != null) {
+                  PredictionInsightHelper.show(
+                    context,
+                    '${e.home} vs ${e.away}',
+                    e.tip,
+                    e.tipProb,
+                    league: e.league,
+                    kickoff: e.kickoff,
+                    status: e.statusText,
+                    score: e.score,
+                    detail: e.detail,
+                  );
+                }
+              },
+            ),
           IconButton(
             tooltip: 'Refresh intel',
             icon: const Icon(Icons.refresh),
