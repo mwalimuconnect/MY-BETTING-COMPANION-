@@ -52,6 +52,28 @@ jobs:
           echo "---- Manifest used for build ----"
           head -n 12 $F
 
+      - name: Patch Android for fingerprint unlock
+        run: |
+          # 1. Biometric permission in the manifest
+          F=android/app/src/main/AndroidManifest.xml
+          grep -q "USE_BIOMETRIC" $F || sed -i 's|<application|<uses-permission android:name="android.permission.USE_BIOMETRIC"/>\n    <application|' $F
+
+          # 2. MainActivity must be a FragmentActivity for the fingerprint prompt
+          MAIN=$(find android/app/src/main -name 'MainActivity.kt' -o -name 'MainActivity.java' | head -n 1)
+          echo "Patching $MAIN"
+          sed -i 's/FlutterActivity/FlutterFragmentActivity/g' "$MAIN"
+          grep -n "FragmentActivity" "$MAIN"
+
+          # 3. local_auth needs minSdk 23 (Kotlin DSL and Groovy forms)
+          for G in android/app/build.gradle.kts android/app/build.gradle; do
+            if [ -f "$G" ]; then
+              sed -i 's/minSdk = flutter\.minSdkVersion/minSdk = 23/' "$G"
+              sed -i 's/minSdkVersion flutter\.minSdkVersion/minSdkVersion 23/' "$G"
+              echo "minSdk lines in $G:"
+              grep -n "minSdk" "$G"
+            fi
+          done
+
       - name: Use Stable Gradle Distribution URL
         run: |
           PROPS_FILE="android/gradle/wrapper/gradle-wrapper.properties"
@@ -220,3 +242,4 @@ jobs:
           name: My Betting Companion v1.0.${{ github.run_number }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          
