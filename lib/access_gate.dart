@@ -138,17 +138,22 @@ Future<bool> _canUseFingerprint() async {
   }
 }
 
-Future<bool> _askFingerprint() async {
+/// Returns null when the fingerprint (or phone passcode) works, otherwise the
+/// reason it did not, so the user sees the real cause.
+Future<String?> _askFingerprint() async {
   try {
-    return await _localAuth.authenticate(
+    final bool ok = await _localAuth.authenticate(
       localizedReason: 'Unlock My Betting Companion',
       options: const AuthenticationOptions(
         biometricOnly: false, // lets the phone passcode work as a fallback
         stickyAuth: true,
       ),
     );
-  } catch (_) {
-    return false;
+    return ok
+        ? null
+        : 'The fingerprint prompt was cancelled. Try again or use your PIN.';
+  } catch (e) {
+    return 'Fingerprint error: $e';
   }
 }
 
@@ -285,10 +290,10 @@ class _AccessGateState extends State<AccessGate> with WidgetsBindingObserver {
 
   Future<void> _unlock() async {
     if (_busy) return;
-    final bool ok = await _askFingerprint();
+    final String? problem = await _askFingerprint();
     if (!mounted) return;
-    if (!ok) {
-      setState(() => _message = 'Fingerprint not recognised. Try again or use your PIN.');
+    if (problem != null) {
+      setState(() => _message = problem);
       return;
     }
     _authed = true;
