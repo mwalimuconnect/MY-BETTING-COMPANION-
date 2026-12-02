@@ -291,7 +291,29 @@ for (let i = 0; i <= MAX_GOALS; i++) {
     topTip = `${homeFav ? homeName : awayName} Win`;
     tipProb = favProb;
   }
-
+// Half with most goals: first and second half goals are treated as
+  // independent Poisson counts, with 45% and 55% of the full-match rate.
+  const lambdaT = lambdaHome + lambdaAway;
+  const HALF_MAX = 14;
+  const h1 = [];
+  const h2 = [];
+  for (let k = 0; k <= HALF_MAX; k++) {
+    h1.push(poisson(k, 0.45 * lambdaT));
+    h2.push(poisson(k, 0.55 * lambdaT));
+  }
+  let firstMore = 0;
+  let secondMore = 0;
+  let halfAll = 0;
+  for (let i = 0; i <= HALF_MAX; i++) {
+    for (let j = 0; j <= HALF_MAX; j++) {
+      const p = h1[i] * h2[j];
+      halfAll += p;
+      if (i > j) firstMore += p;
+      else if (j > i) secondMore += p;
+    }
+  }
+  const firstHalfGoalsProb = Math.round((firstMore / halfAll) * 100);
+  const secondHalfGoalsProb = Math.round((secondMore / halfAll) * 100);
   const meetings = (r.h2h && r.h2h[pairKey(homeId, awayId)]) || [];
   const h2h = meetings
     .slice(-5)
@@ -311,6 +333,8 @@ for (let i = 0; i <= MAX_GOALS; i++) {
     over25Goals: `${Math.round((pOver / total) * 100)}%`,
     under45Goals: `${Math.round((pUnder45 / total) * 100)}%`,
     btts: `${Math.round((pBtts / total) * 100)}%`,
+    firstHalfGoalsProb,
+    secondHalfGoalsProb,
     topTip,
     tipProb,
     homeForm: h.form.slice(-5),
