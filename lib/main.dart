@@ -11,6 +11,7 @@ import 'tables_screen.dart';
 import 'match_insights.dart';
 import 'match_intel.dart';
 import 'slip_access_manager.dart';
+import 'access_gate.dart';
 import 'slip_subscription_sheet.dart';
 import 'pick_evaluator.dart';
 import 'slip_generator.dart';
@@ -61,7 +62,7 @@ class MyBettingCompanionApp extends StatelessWidget {
             ),
             useMaterial3: true,
           ),
-          home: const MainHomeScreen(),
+          home: const AccessGate(child: MainHomeScreen()),
         );
       },
     );
@@ -1062,8 +1063,8 @@ class _FixturesTabState extends State<FixturesTab> {
                 alignment: Alignment.centerRight,
                 child:TextButton.icon(
                 onPressed: _isCheckingInsightsAccess
-                    ? null
-                    : () => _openInsightsWithPaymentCheck(context, fixture),
+                ? null
+                : () => _openInsightsForFixture(context, fixture),
                 icon: _isCheckingInsightsAccess
                     ? const SizedBox(
                         width: 14,
