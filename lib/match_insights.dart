@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'app_settings.dart';
 import 'fixture_model.dart';
 import 'slip_generator.dart';
+import 'h2h_section.dart';
 
 /// Opens a bottom sheet that explains why the app made its prediction for a
 /// match. Everything shown comes from the server's real data (probabilities,
@@ -268,11 +269,7 @@ class _InsightSheet extends StatelessWidget {
               ],
 
               // Head to head
-              if (fixture.h2h.isNotEmpty) ...[
-                _title('MEETINGS THIS SEASON'),
-                for (final m in fixture.h2h)
-                  _row('${m.home} ${m.score} ${m.away}', m.date),
-              ],
+                 H2HSection(fixture: fixture),
 
               // Goals
               if (hasGoalsSection) ...[
