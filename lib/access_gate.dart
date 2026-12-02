@@ -408,8 +408,8 @@ class _AccessGateState extends State<AccessGate> with WidgetsBindingObserver {
       ),
       const SizedBox(height: 6),
       const Text(
-        'Sign in with your phone number and 4-digit PIN. '
-        'New here? Enter any number and a PIN to start your free 7-day trial.',
+        'Sign in with your phone number and 4-digit PIN.\n'
+        'New here? Enter your phone number and PIN to register.',
         textAlign: TextAlign.center,
         style: TextStyle(fontSize: 12, color: Colors.grey),
       ),
