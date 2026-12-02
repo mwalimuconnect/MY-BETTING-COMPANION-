@@ -962,15 +962,24 @@ app.get('/api/team-insights', async (req, res) => {
 });
 
 // ---------- User Access & Subscription Schema & Routes ----------
-const userAccessSchema = new mongoose.Schema({
-  phone: { type: String, required: true, unique: true, trim: true },
-  name: { type: String, default: '' },
-  pin: { type: String, default: '' },
-  role: { type: String, enum: ['user', 'admin'], default: 'user' },
-  waiverExpiry: { type: Date, required: true },
-  subscriptionExpiry: { type: Date, default: null },
-  lastMpesaReceipt: { type: String, default: '' },
-}, { timestamps: true });
+const crypto = require('crypto');
+const DAY_MS = 24 * 60 * 60 * 1000;
+const PIN_ITERATIONS = 100000;
+
+const userAccessSchema = new mongoose.Schema(
+  {
+    phone: { type: String, required: true, unique: true, trim: true },
+    name: { type: String, default: '' },
+    pin: { type: String, default: '' }, // legacy plain-text PIN, cleared after migration
+    pinHash: { type: String, default: '' },
+    pinSalt: { type: String, default: '' },
+    role: { type: String, enum: ['user', 'admin'], default: 'user' },
+    waiverExpiry: { type: Date, required: true },
+    subscriptionExpiry: { type: Date, default: null },
+    lastMpesaReceipt: { type: String, default: '' },
+  },
+  { timestamps: true }
+);
 
 const UserAccess = mongoose.model('UserAccess', userAccessSchema);
 
@@ -982,68 +991,129 @@ function normalizePhone(phone) {
   return cleaned;
 }
 
-// POST /api/access/check - Registers or logs in user, saves/syncs PIN, returns access status
+// ---------- PIN helpers (the PIN is stored only as a salted hash) ----------
+function makePinHash(pin) {
+  const pinSalt = crypto.randomBytes(16).toString('hex');
+  const pinHash = crypto
+    .pbkdf2Sync(String(pin), pinSalt, PIN_ITERATIONS, 32, 'sha256')
+    .toString('hex');
+  return { pinSalt, pinHash };
+}
+
+function pinMatches(user, pin) {
+  if (!user.pinHash || !user.pinSalt) return false;
+  const candidate = crypto.pbkdf2Sync(String(pin), user.pinSalt, PIN_ITERATIONS, 32, 'sha256');
+  const stored = Buffer.from(user.pinHash, 'hex');
+  return stored.length === candidate.length && crypto.timingSafeEqual(stored, candidate);
+}
+
+// One rule for everyone: admins, waiver users and paid subscribers get in.
+// The PIN is never included in this payload.
+function accessPayload(user) {
+  const now = new Date();
+  const isAdmin = user.role === 'admin';
+  const inWaiver = now < user.waiverExpiry;
+  const inSubscription = !!(user.subscriptionExpiry && now < user.subscriptionExpiry);
+  return {
+    hasAccess: isAdmin || inWaiver || inSubscription,
+    isAdmin,
+    inWaiver,
+    remainingWaiverDays: inWaiver ? Math.ceil((user.waiverExpiry - now) / DAY_MS) : 0,
+    waiverExpiry: user.waiverExpiry,
+    subscriptionExpiry: user.subscriptionExpiry,
+    name: user.name || '',
+  };
+}
+
+// ---------------------------------------------------------------------------
+// POST /api/access/check  { phone, name? }
+// Access status only (used by SlipAccessManager). Creates the account with
+// the 7-day trial if it does not exist. Does not accept or return a PIN.
+// ---------------------------------------------------------------------------
 app.post('/api/access/check', async (req, res) => {
   try {
     const rawPhone = req.body.phone;
-    const name = req.body.name || '';
-    const pin = req.body.pin ? String(req.body.pin).trim() : '';
     if (!rawPhone) return res.status(400).json({ error: 'Phone number required' });
 
     const phone = normalizePhone(rawPhone);
-    const isAdminPhone = ADMIN_PHONES.includes(phone);
+    let user = await UserAccess.findOne({ phone });
+    if (!user) {
+      user = await UserAccess.create({
+        phone,
+        name: req.body.name || '',
+        role: ADMIN_PHONES.includes(phone) ? 'admin' : 'user',
+        waiverExpiry: new Date(Date.now() + 7 * DAY_MS),
+      });
+    }
+    return res.json(accessPayload(user));
+  } catch (err) {
+    console.error('Access check error:', err.message);
+    return res.status(500).json({ error: 'Server error checking access' });
+  }
+});
 
+// ---------------------------------------------------------------------------
+// POST /api/access/login  { phone, pin }
+// New number: creates the account with the 7-day trial and sets the PIN.
+// Known number: the PIN is checked here, on the server. Wrong PIN -> 401.
+// ---------------------------------------------------------------------------
+app.post('/api/access/login', async (req, res) => {
+  try {
+    const phone = normalizePhone(req.body.phone || '');
+    const pin = String(req.body.pin || '').trim();
+    if (!phone || !/^\d{4}$/.test(pin)) {
+      return res.status(400).json({ error: 'Phone number and a 4-digit PIN are required' });
+    }
+
+    const isAdminPhone = ADMIN_PHONES.includes(phone);
     let user = await UserAccess.findOne({ phone });
 
     if (!user) {
-      const waiverExpiry = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000); // 7-day free waiver
       user = await UserAccess.create({
         phone,
-        name,
-        pin,
         role: isAdminPhone ? 'admin' : 'user',
-        waiverExpiry,
+        waiverExpiry: new Date(Date.now() + 7 * DAY_MS),
+        ...makePinHash(pin),
       });
+    } else if (user.pinHash && user.pinSalt) {
+      if (!pinMatches(user, pin)) return res.status(401).json({ error: 'Wrong PIN' });
+    } else if (user.pin) {
+      // Older account with a plain-text PIN: check it once, then store a hash.
+      if (user.pin !== pin) return res.status(401).json({ error: 'Wrong PIN' });
+      Object.assign(user, makePinHash(pin));
+      user.pin = '';
+      await user.save();
     } else {
-      let modified = false;
-      if (isAdminPhone && user.role !== 'admin') {
-        user.role = 'admin';
-        modified = true;
-      }
-      if (name && !user.name) {
-        user.name = name;
-        modified = true;
-      }
-      if (pin && !user.pin) {
-        user.pin = pin;
-        modified = true;
-      }
-      if (modified) await user.save();
+      // Older account with no PIN yet: this sign-in sets it.
+      Object.assign(user, makePinHash(pin));
+      await user.save();
     }
 
-    const now = new Date();
-    const isAdmin = user.role === 'admin';
-    const inWaiver = now < user.waiverExpiry;
-    const inSubscription = user.subscriptionExpiry && now < user.subscriptionExpiry;
-    const hasAccess = isAdmin || inWaiver || inSubscription;
-
-    const remainingWaiverDays = inWaiver
-      ? Math.ceil((user.waiverExpiry - now) / (24 * 60 * 60 * 1000))
-      : 0;
-
-    res.json({
-      hasAccess,
-      isAdmin,
-      inWaiver,
-      remainingWaiverDays,
-      waiverExpiry: user.waiverExpiry,
-      subscriptionExpiry: user.subscriptionExpiry,
-      pin: user.pin || '',
-      name: user.name || '',
-    });
+    if (isAdminPhone && user.role !== 'admin') {
+      user.role = 'admin';
+      await user.save();
+    }
+    return res.json(accessPayload(user));
   } catch (err) {
-    console.error('Access check error:', err.message);
-    res.status(500).json({ error: 'Server error checking access' });
+    console.error('Login error:', err.message);
+    return res.status(500).json({ error: 'Server error signing in' });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// POST /api/access/status  { phone }
+// Used after the fingerprint unlock on a phone that already signed in.
+// Returns 404 for a number that has never signed in.
+// ---------------------------------------------------------------------------
+app.post('/api/access/status', async (req, res) => {
+  try {
+    const phone = normalizePhone(req.body.phone || '');
+    const user = phone ? await UserAccess.findOne({ phone }) : null;
+    if (!user) return res.status(404).json({ error: 'Not registered' });
+    return res.json(accessPayload(user));
+  } catch (err) {
+    console.error('Status error:', err.message);
+    return res.status(500).json({ error: 'Server error checking status' });
   }
 });
 
@@ -1057,12 +1127,12 @@ app.post('/api/access/reset-pin', async (req, res) => {
 
     const phone = normalizePhone(rawPhone);
     const user = await UserAccess.findOne({ phone });
-
     if (!user) {
       return res.status(404).json({ error: 'No Bankroll Account found for this phone number' });
     }
 
-    user.pin = String(newPin);
+    Object.assign(user, makePinHash(String(newPin)));
+    user.pin = '';
     await user.save();
 
     res.json({
@@ -1097,7 +1167,7 @@ app.post('/api/access/grant', async (req, res) => {
       ? user.subscriptionExpiry.getTime()
       : Date.now();
 
-    user.subscriptionExpiry = new Date(baseTime + daysToAdd * 24 * 60 * 60 * 1000);
+    user.subscriptionExpiry = new Date(baseTime + daysToAdd * DAY_MS);
     if (mpesaReceipt) user.lastMpesaReceipt = mpesaReceipt;
     await user.save();
 
@@ -1130,7 +1200,7 @@ app.post('/api/access/make-admin', async (req, res) => {
       user = await UserAccess.create({
         phone,
         role: 'admin',
-        waiverExpiry: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+        waiverExpiry: new Date(Date.now() + 7 * DAY_MS),
       });
     } else {
       user.role = 'admin';
@@ -1148,12 +1218,4 @@ app.post('/api/access/make-admin', async (req, res) => {
     res.status(500).json({ error: 'Server error upgrading user' });
   }
 });
-
-app.listen(PORT, '0.0.0.0', () => {
-  console.log(`Server active on port ${PORT}`);
-});
-
-
-
-
 
