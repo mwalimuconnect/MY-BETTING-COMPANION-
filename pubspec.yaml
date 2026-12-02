@@ -19,6 +19,9 @@ dependencies:
   http: ^1.2.0
   shared_preferences: ^2.2.3
 
+  # Security (fingerprint unlock for the app gate)
+  local_auth: ^2.3.0
+
   # Utilities & Views
   url_launcher: ^6.2.5
   webview_flutter: ^4.7.0
