@@ -230,11 +230,13 @@ class _FixturesTabState extends State<FixturesTab> {
       }
     }
   }
+    void _openInsightsForFixture(BuildContext context, FixtureModel fixture) {
     showMatchInsightsHub(
       context,
       fixture: fixture,
       onOpenClassic: () => showMatchInsights(context, fixture),
     );
+  }
   
   // Time window in hours before kickoff. null = All
   int? _windowHours;
