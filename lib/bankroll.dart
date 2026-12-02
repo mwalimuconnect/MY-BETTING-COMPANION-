@@ -328,7 +328,7 @@ class _BankrollTabState extends State<BankrollTab>
 
   bool _loading = true;
   bool _submittingAccount = false;
-  bool _isUnlocked = false;
+  bool _isUnlocked = true;
   bool _isAdmin = false;
 
   String? _storedPin;
@@ -535,30 +535,14 @@ class _BankrollTabState extends State<BankrollTab>
   }
 
   Future<void> _handleLifecycleChange(AppLifecycleState state) async {
-    final prefs = await SharedPreferences.getInstance();
-
-    if (state == AppLifecycleState.paused) {
-      await prefs.setInt(_bgTimeKey, DateTime.now().millisecondsSinceEpoch);
-    } else if (state == AppLifecycleState.resumed) {
-      final int bgTime = prefs.getInt(_bgTimeKey) ?? 0;
-      if (bgTime > 0) {
-        final int diffMinutes =
-            (DateTime.now().millisecondsSinceEpoch - bgTime) ~/ (1000 * 60);
-        if (diffMinutes >= _gracePeriodMinutes && mounted) {
-          await prefs.remove(_unlockTimeKey);
-          if (!mounted) return;
-          setState(() => _isUnlocked = false);
-        }
-      }
-    }
+    // Bankroll has no lock of its own now. The app-level sign-in gate handles it.
   }
 
   Future<void> _recordUnlockTime() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setInt(_unlockTimeKey, DateTime.now().millisecondsSinceEpoch);
   }
-
-  /// The lock button: locks now and ends the grace window.
+/// The lock button: locks now and ends the grace window.
   Future<void> _lockNow() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_unlockTimeKey);
@@ -2275,11 +2259,6 @@ class _BankrollTabState extends State<BankrollTab>
               ),
               Row(
                 children: [
-                  IconButton(
-                    tooltip: 'Lock Account',
-                    icon: const Icon(Icons.lock, color: _teal),
-                    onPressed: _lockNow,
-                  ),
                   IconButton(
                     tooltip: 'Settings / Change PIN',
                     icon: const Icon(Icons.tune, color: _teal),
