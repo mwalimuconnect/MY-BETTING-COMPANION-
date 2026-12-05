@@ -26,6 +26,9 @@ dependencies:
   url_launcher: ^6.2.5
   webview_flutter: ^4.7.0
 
+  # App version (in-app update check reads the installed build number)
+  package_info_plus: ^8.0.0
+
   # Notifications & Timezones (Required for kickoff reminders)
   flutter_local_notifications: ^17.1.2
   timezone: ^0.9.4
@@ -46,3 +49,4 @@ flutter_launcher_icons:
 
 flutter:
   uses-material-design: true
+  
