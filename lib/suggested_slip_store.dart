@@ -283,9 +283,7 @@ class SlipStore {
           if (leg.tip.trim().isEmpty) {
             leg.status = 'none';
           } else {
-            final bool? result =
-                f.evaluateMarketOutcome(predictionText: leg.tip) ??
-                    evaluatePick(
+            final bool? result = evaluatePick(
                       pick: leg.tip,
                       home: leg.home,
                       away: leg.away,
@@ -427,7 +425,6 @@ Widget buildBrightDayHeader(String dateStr) {
     ),
   );
 }
-
 Widget _statusPill(String label, Color fg, Color bg) {
   return Container(
     margin: const EdgeInsets.only(right: 4),
@@ -511,6 +508,7 @@ Widget _buildLegCard(
     ),
   );
 }
+
 /// Renders today's saved picks at the top and puts previous days (up to the
 /// rolling window, starting with yesterday) inside a foldable flap.
 Widget buildWeeklySavedSlipsList(
@@ -734,6 +732,88 @@ class SuggestedSlip {
   }
 }
 
+/// One settled auto slip, kept for good. The 7-day history forgets old slips,
+/// but this keeps every settled result so the running profit never resets.
+class SlipLedgerEntry {
+  final String id; // channel|date, one entry per slip
+  final String channel;
+  final String date;
+  final String title;
+  final double stake;
+  final double payout;
+  final bool won;
+
+  const SlipLedgerEntry({
+    required this.id,
+    required this.channel,
+    required this.date,
+    required this.title,
+    required this.stake,
+    required this.payout,
+    required this.won,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'channel': channel,
+        'date': date,
+        'title': title,
+        'stake': stake,
+        'payout': payout,
+        'won': won,
+      };
+
+  factory SlipLedgerEntry.fromJson(Map<String, dynamic> j) => SlipLedgerEntry(
+        id: j['id']?.toString() ?? '',
+        channel: j['channel']?.toString() ?? '',
+        date: j['date']?.toString() ?? '',
+        title: j['title']?.toString() ?? '',
+        stake: (j['stake'] as num?)?.toDouble() ?? 0.0,
+        payout: (j['payout'] as num?)?.toDouble() ?? 0.0,
+        won: j['won'] == true,
+      );
+}
+
+class SlipLedger {
+  static const String _key = 'system_slip_ledger_v1';
+  static final WriteQueue _queue = WriteQueue();
+
+  static Future<List<SlipLedgerEntry>> load() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_key);
+      if (raw == null || raw.isEmpty) return [];
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return [];
+      return [
+        for (final e in decoded)
+          if (e is Map) SlipLedgerEntry.fromJson(Map<String, dynamic>.from(e)),
+      ];
+    } catch (e) {
+      debugPrint('Could not load slip ledger: $e');
+      return [];
+    }
+  }
+
+  /// Adds a settled slip once. A slip already in the ledger is ignored.
+  static Future<void> record(SlipLedgerEntry entry) {
+    return _queue.run(() async {
+      try {
+        final list = await load();
+        if (list.any((x) => x.id == entry.id)) return;
+        list.add(entry);
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(
+          _key,
+          jsonEncode([for (final x in list) x.toJson()]),
+        );
+      } catch (e) {
+        debugPrint('Could not record slip in ledger: $e');
+      }
+    });
+  }
+}
+
 /// Builds a slip for the given day, or null when it can't.
 typedef SlipBuilder = GeneratedSlip? Function(
   List<FixtureModel> fixtures,
@@ -874,12 +954,21 @@ class SlipChannel {
         if (slip == null) return;
         history[date] = slip.copyWith(result: won ? 'won' : 'lost');
         await _writeHistory(_prune(history));
+        await SlipLedger.record(SlipLedgerEntry(
+          id: '$id|$date',
+          channel: id,
+          date: date,
+          title: slip.title,
+          stake: slip.stake,
+          payout: slip.potentialPayout,
+          won: won,
+        ));
       } catch (e) {
         debugPrint('Could not save $id slip result: $e');
       }
     });
   }
-
+  
   /// Stores the final result of individual legs (index -> 'won' or 'lost') so
   /// they stay visible after the matches leave the fixtures feed.
   Future<void> saveLegResults(String date, Map<int, String> results) {
@@ -912,6 +1001,39 @@ class SlipChannel {
   }
 
   // ------------------------------------------------------------ active slip
+  /// Settles stored slips whose matches have all finished and records each
+  /// result in the lifetime ledger. Runs whenever fixtures load.
+  Future<void> settleFromFixtures(List<FixtureModel> fixtures) async {
+    if (fixtures.isEmpty) return;
+    final history = await loadHistory7Days();
+    for (final entry in history.entries) {
+      final SuggestedSlip s = entry.value;
+      if (s.result.isEmpty) {
+        final GeneratedSlip g = GeneratedSlip(
+          title: s.title,
+          totalOdds: s.totalOdds,
+          selections: s.selections,
+          stake: s.stake,
+          potentialPayout: s.potentialPayout,
+          createdAt: DateTime.tryParse(s.date),
+        );
+        final SlipEvaluation ev = g.evaluateOutcome(fixtures);
+        if (!ev.isSettled) continue;
+        await saveResult(entry.key, ev.isWon); // also writes the ledger
+      } else {
+        await SlipLedger.record(SlipLedgerEntry(
+          id: '$id|${entry.key}',
+          channel: id,
+          date: entry.key,
+          title: s.title,
+          stake: s.stake,
+          payout: s.potentialPayout,
+          won: s.result == 'won',
+        ));
+      }
+    }
+  }
+
   Future<SuggestedSlip?> load() async {
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -1032,7 +1154,8 @@ class SuggestedSlipStore {
   /// Optional table positions (lower-case team name -> position) used by the
   /// Powerhouse slip to spot top-of-table teams. When null, recent form is used.
   static Map<String, int>? tablePositions;
-    // ----------------------------------------------------------------- channels
+
+  // ----------------------------------------------------------------- channels
   /// The daily value accumulator.
   static final SlipChannel daily = SlipChannel(
     id: 'daily',
@@ -1102,6 +1225,7 @@ class SuggestedSlipStore {
   static Future<void> refresh(List<FixtureModel> fixtures) async {
     for (final c in channels) {
       await c.refresh(fixtures);
+      await c.settleFromFixtures(fixtures);
     }
   }
 }
