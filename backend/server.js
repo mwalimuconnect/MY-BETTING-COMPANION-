@@ -1242,17 +1242,19 @@ app.post('/api/access/make-admin', async (req, res) => {
     res.status(500).json({ error: 'Server error upgrading user' });
   }
 });
-
 // ============================================================================
-// server_app_update.js  (paste into server.js, before app.listen)
+// server_app_update.js  (replace the earlier version in server.js, before app.listen)
 //
-// GET /api/app-version returns the latest published release. The build number
-// is read from the release tag (v1.0.42 -> 42), so nothing needs editing per
-// release. Set APP_MIN_BUILD on Render only when an update must be forced.
+// GET /api/app-version  -> latest release info. apkUrl points at this server.
+// GET /api/app-download -> streams the latest APK from the GitHub release.
+//
+// The APK is never stored on Render, so nothing is lost when the server
+// redeploys. Requires axios, which server.js already uses.
 // ============================================================================
 
 const RELEASE_REPO = 'mwalimuconnect/MY-BETTING-COMPANION-';
 const RELEASE_CACHE_MS = 10 * 60 * 1000;
+const APP_PUBLIC_BASE = process.env.APP_PUBLIC_BASE || 'https://my-betting-companion.onrender.com';
 let releaseCache = { at: 0, data: null };
 
 async function latestRelease() {
@@ -1261,10 +1263,7 @@ async function latestRelease() {
   }
   const res = await axios.get(
     `https://api.github.com/repos/${RELEASE_REPO}/releases/latest`,
-    {
-      headers: { 'User-Agent': 'my-betting-companion' },
-      timeout: 15000,
-    }
+    { headers: { 'User-Agent': 'my-betting-companion' }, timeout: 15000 }
   );
 
   const tag = res.data.tag_name || '';                 // e.g. v1.0.42
@@ -1274,7 +1273,7 @@ async function latestRelease() {
   const data = {
     latestBuildNumber: buildMatch ? Number(buildMatch[1]) : 0,
     latestVersionName: tag.replace(/^v/, ''),
-    apkUrl: apk ? apk.browser_download_url : null,
+    githubApkUrl: apk ? apk.browser_download_url : null,
     releaseNotes: res.data.body || '',
   };
   releaseCache = { at: Date.now(), data };
@@ -1285,7 +1284,10 @@ app.get('/api/app-version', async (req, res) => {
   try {
     const latest = await latestRelease();
     res.json({
-      ...latest,
+      latestBuildNumber: latest.latestBuildNumber,
+      latestVersionName: latest.latestVersionName,
+      releaseNotes: latest.releaseNotes,
+      apkUrl: latest.githubApkUrl ? `${APP_PUBLIC_BASE}/api/app-download` : null,
       minBuildNumber: Number(process.env.APP_MIN_BUILD || 0),
     });
   } catch (err) {
@@ -1293,6 +1295,34 @@ app.get('/api/app-version', async (req, res) => {
     res.status(502).json({ error: 'Could not check for updates' });
   }
 });
+
+app.get('/api/app-download', async (req, res) => {
+  try {
+    const latest = await latestRelease();
+    if (!latest.githubApkUrl) {
+      return res.status(404).json({ error: 'No APK published yet' });
+    }
+    const upstream = await axios.get(latest.githubApkUrl, {
+      responseType: 'stream',
+      timeout: 60000,
+      maxRedirects: 5,
+    });
+    res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="my-betting-companion-${latest.latestVersionName}.apk"`
+    );
+    if (upstream.headers['content-length']) {
+      res.setHeader('Content-Length', upstream.headers['content-length']);
+    }
+    upstream.data.on('error', () => res.destroy());
+    upstream.data.pipe(res);
+  } catch (err) {
+    console.error('App download error:', err.message);
+    if (!res.headersSent) res.status(502).json({ error: 'Could not fetch the update' });
+  }
+});
+
 app.listen(PORT, '0.0.0.0', () => {
   console.log(`Server active on port ${PORT}`);
 });
