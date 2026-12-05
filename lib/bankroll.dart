@@ -13,6 +13,7 @@ import 'main.dart';
 import 'pick_evaluator.dart';
 import 'slip_access_manager.dart';
 import 'slip_generator.dart';
+import 'suggested_slip_store.dart';
 
 const Color _teal = Color(0xFF008080); // Teal Green
 
@@ -328,7 +329,7 @@ class _BankrollTabState extends State<BankrollTab>
 
   bool _loading = true;
   bool _submittingAccount = false;
-  bool _isUnlocked = true;
+  bool _isUnlocked = false;
   bool _isAdmin = false;
 
   String? _storedPin;
@@ -344,6 +345,8 @@ class _BankrollTabState extends State<BankrollTab>
   final GlobalKey<FormFieldState<String>> outcomeFieldKey =
       GlobalKey<FormFieldState<String>>();
   final List<GeneratedSlip> _historicalSlips = [];
+  // Lifetime ledger of settled auto slips (daily, powerhouse, banker).
+  List<SlipLedgerEntry> _ledger = [];
 
   String _profileName = '';
   String _profilePhone = '';
@@ -411,6 +414,7 @@ class _BankrollTabState extends State<BankrollTab>
         ..clear()
         ..addAll(pastSlips);
     });
+    await _loadAllSystemSlips();
   }
 
   List<String> _outcomeChoicesFor(FixtureModel? fixture) {
@@ -455,8 +459,7 @@ class _BankrollTabState extends State<BankrollTab>
     }
     return choices;
   }
-
-  // ------------------------------------------------------------ auto settle
+    // ------------------------------------------------------------ auto settle
   /// Result of one leg written as "Home vs Away [pick]".
   /// true = won, false = lost, null = not finished yet / can't be judged.
   bool? _resultForLeg(String leg) {
@@ -535,14 +538,30 @@ class _BankrollTabState extends State<BankrollTab>
   }
 
   Future<void> _handleLifecycleChange(AppLifecycleState state) async {
-    // Bankroll has no lock of its own now. The app-level sign-in gate handles it.
+    final prefs = await SharedPreferences.getInstance();
+
+    if (state == AppLifecycleState.paused) {
+      await prefs.setInt(_bgTimeKey, DateTime.now().millisecondsSinceEpoch);
+    } else if (state == AppLifecycleState.resumed) {
+      final int bgTime = prefs.getInt(_bgTimeKey) ?? 0;
+      if (bgTime > 0) {
+        final int diffMinutes =
+            (DateTime.now().millisecondsSinceEpoch - bgTime) ~/ (1000 * 60);
+        if (diffMinutes >= _gracePeriodMinutes && mounted) {
+          await prefs.remove(_unlockTimeKey);
+          if (!mounted) return;
+          setState(() => _isUnlocked = false);
+        }
+      }
+    }
   }
 
   Future<void> _recordUnlockTime() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setInt(_unlockTimeKey, DateTime.now().millisecondsSinceEpoch);
   }
-/// The lock button: locks now and ends the grace window.
+
+  /// The lock button: locks now and ends the grace window.
   Future<void> _lockNow() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_unlockTimeKey);
@@ -552,7 +571,8 @@ class _BankrollTabState extends State<BankrollTab>
       _pinController.clear();
     });
   }
-    // ----------------------------------------------------------------- storage
+
+  // ----------------------------------------------------------------- storage
   Future<void> _load() async {
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -906,9 +926,6 @@ class _BankrollTabState extends State<BankrollTab>
     double pending = _bets
         .where((b) => b.status == 'pending')
         .fold(0.0, (sum, b) => sum + b.stake);
-    if (_todaySuggestedSlip != null) {
-      pending += _todaySuggestedSlip!.stake;
-    }
     return pending;
   }
 
@@ -920,12 +937,6 @@ class _BankrollTabState extends State<BankrollTab>
       final d = DateTime.tryParse(b.date);
       if (d != null && d.year == now.year && d.month == now.month) {
         total += b.stake;
-      }
-    }
-    if (_todaySuggestedSlip != null) {
-      final d = DateTime.tryParse(_todaySuggestedSlip!.date);
-      if (d != null && d.year == now.year && d.month == now.month) {
-        total += _todaySuggestedSlip!.stake;
       }
     }
     return total;
@@ -946,8 +957,7 @@ class _BankrollTabState extends State<BankrollTab>
     if (v < 0) return Colors.red.shade600;
     return Colors.grey;
   }
-
-  // ----------------------------------------------------------------- dialogs
+    // ----------------------------------------------------------------- dialogs
   void _editSettings() {
     final startCtl = TextEditingController(
         text: _starting > 0 ? _starting.toStringAsFixed(2) : '');
@@ -1083,6 +1093,7 @@ class _BankrollTabState extends State<BankrollTab>
       ),
     );
   }
+
   bool _isFixtureFinished(FixtureModel f) {
     if (f.effectiveIsFinished) return true;
 
@@ -1792,6 +1803,45 @@ class _BankrollTabState extends State<BankrollTab>
     );
   }
 
+  /// Settles finished auto slips and loads the lifetime ledger.
+  Future<void> _loadAllSystemSlips() async {
+    final List<FixtureModel> fixtures =
+        widget.fixtures.isNotEmpty ? widget.fixtures : _fixtures;
+    for (final channel in SuggestedSlipStore.channels) {
+      await channel.settleFromFixtures(fixtures);
+    }
+    final List<SlipLedgerEntry> ledger = await SlipLedger.load();
+    if (!mounted) return;
+    setState(() => _ledger = ledger);
+  }
+
+  /// Profit and loss of the auto slips, from the lifetime ledger.
+  _SystemAutoStats _systemTotals(List<FixtureModel> fixtures) {
+    double staked = 0.0;
+    double won = 0.0;
+    double profit = 0.0;
+    int wins = 0;
+    int losses = 0;
+    for (final e in _ledger) {
+      staked += e.stake;
+      if (e.won) {
+        wins++;
+        won += e.payout;
+        profit += e.payout - e.stake;
+      } else {
+        losses++;
+        profit -= e.stake;
+      }
+    }
+    return _SystemAutoStats(
+      totalStaked: staked,
+      amountWon: won,
+      profitLoss: profit,
+      wins: wins,
+      losses: losses,
+    );
+  }
+
   _SystemAutoStats _computeSystemAutoStats(
     List<GeneratedSlip> slips,
     List<FixtureModel> fixturesForEval,
@@ -1831,21 +1881,14 @@ class _BankrollTabState extends State<BankrollTab>
       losses: losses,
     );
   }
-
-  Widget _comparisonTableCard() {
-    final systemBets =
-        _bets.where((b) => b.description.contains('Accumulator')).toList();
-    final manualBets =
-        _bets.where((b) => !b.description.contains('Accumulator')).toList();
+Widget _comparisonTableCard() {
+    // Manual bets only. Auto slips are counted in autoStats.
+    const List<Bet> systemBets = [];
+    final manualBets = _bets;
 
     final fixturesForEval =
         widget.fixtures.isNotEmpty ? widget.fixtures : _fixtures;
-    final todaySlip = _asGeneratedSlip(_todaySuggestedSlip);
-    final List<GeneratedSlip> trackedSlips = [
-      ..._historicalSlips,
-      if (todaySlip != null) todaySlip,
-    ];
-    final autoStats = _computeSystemAutoStats(trackedSlips, fixturesForEval);
+    final autoStats = _systemTotals(fixturesForEval);
 
     double totalStaked(List<Bet> list) => list
         .where((b) => b.status != 'void')
@@ -2013,7 +2056,7 @@ class _BankrollTabState extends State<BankrollTab>
         ),
       );
     }
-   
+
     final Map<String, Map<int, Map<String, List<Bet>>>> grouped = {};
     for (final b in _bets) {
       final dt = DateTime.tryParse(b.date) ?? DateTime.now();
@@ -2259,6 +2302,11 @@ class _BankrollTabState extends State<BankrollTab>
               ),
               Row(
                 children: [
+                  IconButton(
+                    tooltip: 'Lock Account',
+                    icon: const Icon(Icons.lock, color: _teal),
+                    onPressed: _lockNow,
+                  ),
                   IconButton(
                     tooltip: 'Settings / Change PIN',
                     icon: const Icon(Icons.tune, color: _teal),
