@@ -1243,6 +1243,56 @@ app.post('/api/access/make-admin', async (req, res) => {
   }
 });
 
+// ============================================================================
+// server_app_update.js  (paste into server.js, before app.listen)
+//
+// GET /api/app-version returns the latest published release. The build number
+// is read from the release tag (v1.0.42 -> 42), so nothing needs editing per
+// release. Set APP_MIN_BUILD on Render only when an update must be forced.
+// ============================================================================
+
+const RELEASE_REPO = 'mwalimuconnect/MY-BETTING-COMPANION-';
+const RELEASE_CACHE_MS = 10 * 60 * 1000;
+let releaseCache = { at: 0, data: null };
+
+async function latestRelease() {
+  if (releaseCache.data && Date.now() - releaseCache.at < RELEASE_CACHE_MS) {
+    return releaseCache.data;
+  }
+  const res = await axios.get(
+    `https://api.github.com/repos/${RELEASE_REPO}/releases/latest`,
+    {
+      headers: { 'User-Agent': 'my-betting-companion' },
+      timeout: 15000,
+    }
+  );
+
+  const tag = res.data.tag_name || '';                 // e.g. v1.0.42
+  const buildMatch = tag.match(/(\d+)$/);
+  const apk = (res.data.assets || []).find((a) => a.name === 'app-release.apk');
+
+  const data = {
+    latestBuildNumber: buildMatch ? Number(buildMatch[1]) : 0,
+    latestVersionName: tag.replace(/^v/, ''),
+    apkUrl: apk ? apk.browser_download_url : null,
+    releaseNotes: res.data.body || '',
+  };
+  releaseCache = { at: Date.now(), data };
+  return data;
+}
+
+app.get('/api/app-version', async (req, res) => {
+  try {
+    const latest = await latestRelease();
+    res.json({
+      ...latest,
+      minBuildNumber: Number(process.env.APP_MIN_BUILD || 0),
+    });
+  } catch (err) {
+    console.error('App version error:', err.message);
+    res.status(502).json({ error: 'Could not check for updates' });
+  }
+});
 app.listen(PORT, '0.0.0.0', () => {
   console.log(`Server active on port ${PORT}`);
 });
