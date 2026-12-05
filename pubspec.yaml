@@ -28,6 +28,8 @@ dependencies:
 
   # App version (in-app update check reads the installed build number)
   package_info_plus: ^8.0.0
+  path_provider: ^2.1.2
+  open_filex: ^4.5.0
 
   # Notifications & Timezones (Required for kickoff reminders)
   flutter_local_notifications: ^17.1.2
