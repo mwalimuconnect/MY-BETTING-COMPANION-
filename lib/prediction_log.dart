@@ -4,7 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'api_service.dart';
+import 'fixtures_cache.dart';
 import 'app_settings.dart';
 import 'fixture_model.dart';
 import 'match_intel.dart' show showMatchInsightsHub;
@@ -948,7 +948,6 @@ class PredictionLog {
     }
   }
 }
-
 //=========================================================================
 // PROLIFIC SCREEN (tab, history page and breakdown card)
 // Everything below is the UI; everything above is data and logic.
@@ -1169,7 +1168,7 @@ class _PredictionLogTabState extends State<PredictionLogTab> {
 
   Future<void> _runSync() async {
     try {
-      final fixtures = await ApiService.fetchFixtures();
+      final fixtures = await FixturesCache.get();
       await PredictionLog.update(fixtures);
       if (!mounted) return;
       setState(() {
@@ -1452,7 +1451,6 @@ class PredictionHistoryScreen extends StatelessWidget {
     );
   }
 }
-
 //=========================================================================
 // Performance breakdown: by market, by league, and a confidence check
 //=========================================================================
