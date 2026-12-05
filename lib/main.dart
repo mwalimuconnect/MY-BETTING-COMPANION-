@@ -13,6 +13,7 @@ import 'match_intel.dart';
 import 'slip_access_manager.dart';
 import 'access_gate.dart';
 import 'fixtures_cache.dart';
+import 'h2h_section.dart';
 import 'slip_subscription_sheet.dart';
 import 'pick_evaluator.dart';
 import 'slip_generator.dart';
@@ -850,59 +851,35 @@ class _FixturesTabState extends State<FixturesTab> {
   }
 
   List<Widget> _buildExtendedInsightsWidgets(FixtureModel fixture) {
-    final List<Widget> items = [
-      _kv('Over 1.5 goals', fixture.over15Goals),
-      _kv('Over 2.5 goals', fixture.over25Goals),
-      _kv('Under 4.5 goals', fixture.under45Goals),
-      _kv('Both teams to score', fixture.btts),
-      _kv('Card risk', fixture.cardRisk),
+    // Every row is always shown. A row with no data says N/A.
+    String text(String v) => v.trim().isEmpty ? 'N/A' : v;
+    String pct(double? v) => v == null ? 'N/A' : '${v.round()}%';
+    final scorer =
+        fixture.anytimeScorers.isEmpty ? null : fixture.anytimeScorers.first;
+
+    return [
+      _kv('Over 1.5 goals', text(fixture.over15Goals)),
+      _kv('Over 2.5 goals', text(fixture.over25Goals)),
+      _kv('Under 4.5 goals', text(fixture.under45Goals)),
+      _kv('Both teams to score', text(fixture.btts)),
+      _kv('1st half goals prob', pct(fixture.firstHalfGoalsProb)),
+      _kv('2nd half goals prob', pct(fixture.secondHalfGoalsProb)),
+      _kv('Corners over 9.5', 'N/A'),
+      _kv('Corners under 10.5', 'N/A'),
+      _kv('Corners 1X2', 'N/A'),
+      _kv('Card risk', text(fixture.cardRisk)),
+      _kv('Home cards prob', pct(fixture.homeCardsProb)),
+      _kv('Draw cards prob', pct(fixture.drawCardsProb)),
+      _kv('Away cards prob', pct(fixture.awayCardsProb)),
+      _kv('1st half cards prob', pct(fixture.firstHalfCardsProb)),
+      _kv('2nd half cards prob', pct(fixture.secondHalfCardsProb)),
+      _kv(
+        'Anytime scorer',
+        scorer == null
+            ? 'N/A'
+            : '${scorer.name} (${scorer.goalProb.round()}%)',
+      ),
     ];
-
-    if (fixture.firstHalfGoalsProb != null) {
-      items.add(
-        _kv('1st half goals prob', '${fixture.firstHalfGoalsProb!.round()}%'),
-      );
-    }
-    if (fixture.secondHalfGoalsProb != null) {
-      items.add(
-        _kv('2nd half goals prob', '${fixture.secondHalfGoalsProb!.round()}%'),
-      );
-    }
-    if (fixture.homeCardsProb != null) {
-      items.add(
-        _kv('Home cards prob', '${fixture.homeCardsProb!.round()}%'),
-      );
-    }
-    if (fixture.drawCardsProb != null) {
-      items.add(
-        _kv('Draw cards prob', '${fixture.drawCardsProb!.round()}%'),
-      );
-    }
-    if (fixture.awayCardsProb != null) {
-      items.add(
-        _kv('Away cards prob', '${fixture.awayCardsProb!.round()}%'),
-      );
-    }
-    if (fixture.firstHalfCardsProb != null) {
-      items.add(
-        _kv('1st half cards prob', '${fixture.firstHalfCardsProb!.round()}%'),
-      );
-    }
-    if (fixture.secondHalfCardsProb != null) {
-      items.add(
-        _kv('2nd half cards prob', '${fixture.secondHalfCardsProb!.round()}%'),
-      );
-    }
-    if (fixture.anytimeScorers.isNotEmpty) {
-      items.add(
-        _kv(
-          'Anytime scorer',
-          '${fixture.anytimeScorers.first.name} (${fixture.anytimeScorers.first.goalProb.round()}%)',
-        ),
-      );
-    }
-
-    return items;
   }
 
   Widget _buildMatchTile(FixtureModel fixture, int index) {
@@ -1021,8 +998,7 @@ class _FixturesTabState extends State<FixturesTab> {
                 ),
               ],
             ),
-            
-          // Odds
+            // Odds
           _sectionTitle('Odds'),
           Text(
             fixture.odds > 0
@@ -1044,19 +1020,8 @@ class _FixturesTabState extends State<FixturesTab> {
           _sectionTitle('Insights'),
           ..._buildExtendedInsightsWidgets(fixture),
 
-          Text(
-            'Head to head',
-            style: TextStyle(fontSize: 12, color: mutedText(context)),
-          ),
-          ...fixture.h2h.take(3).map(
-                (h) => Padding(
-                  padding: const EdgeInsets.only(top: 2),
-                  child: Text(
-                    '${h.date}  ${h.home} ${h.score} ${h.away}',
-                    style: const TextStyle(fontSize: 12),
-                  ),
-                ),
-              ),
+          H2HSection(fixture: fixture),
+
               Align(
                 alignment: Alignment.centerRight,
                 child:TextButton.icon(
@@ -1609,8 +1574,7 @@ if (suggested != null) {
       ),
     );
   }
-
-  Widget _archiveSuggestedCard(
+    Widget _archiveSuggestedCard(
     BuildContext context,
     SuggestedSlip slip,
     List<FixtureModel> fixtures,
