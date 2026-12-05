@@ -12,6 +12,7 @@ import 'match_insights.dart';
 import 'match_intel.dart';
 import 'slip_access_manager.dart';
 import 'access_gate.dart';
+import 'fixtures_cache.dart';
 import 'slip_subscription_sheet.dart';
 import 'pick_evaluator.dart';
 import 'slip_generator.dart';
@@ -80,22 +81,19 @@ class MainHomeScreen extends StatefulWidget {
 }
 class _MainHomeScreenState extends State<MainHomeScreen> {
   int _currentIndex = 0; // Starts on Bankroll (leftmost tab)
-  int _tabRefreshTick = 0;
+  final Set<int> _visited = {0}; // tabs opened at least once
 final GlobalKey _bankrollKey = GlobalKey();
   Widget _buildCurrentTab() {
-    switch (_currentIndex) {
-      case 0:
-        return BankrollTab(key: _bankrollKey);
-      case 1:
-        return const FixturesTab();
-      case 2:
-        return PredictionLogTab(key: ValueKey('pred_$_tabRefreshTick'));
-      case 3:
-        return SavedSlipsTab(key: ValueKey('slips_$_tabRefreshTick'));
-      case 4:
-      default:
-        return const TablesScreen();
-    }
+    return IndexedStack(
+      index: _currentIndex,
+      children: [
+        BankrollTab(key: _bankrollKey),
+        _visited.contains(1) ? const FixturesTab() : const SizedBox.shrink(),
+        _visited.contains(2) ? const PredictionLogTab() : const SizedBox.shrink(),
+        _visited.contains(3) ? const SavedSlipsTab() : const SizedBox.shrink(),
+        _visited.contains(4) ? const TablesScreen() : const SizedBox.shrink(),
+      ],
+    );
   }
   
   @override
@@ -150,7 +148,7 @@ body: _buildCurrentTab(),
         type: BottomNavigationBarType.fixed,
         onTap: (index) => setState(() {
           _currentIndex = index;
-          _tabRefreshTick++;
+          _visited.add(index);
         }),
         items: const [
           BottomNavigationBarItem(
@@ -379,9 +377,9 @@ class _FixturesTabState extends State<FixturesTab> {
     'ARG': 'soccer_argentina_primera_division',
   };
 
-  void _loadFixtures() {
+  void _loadFixtures({bool force = false}) {
     setState(() {
-      _fixturesFuture = ApiService.fetchFixtures().then((fixtures) async {
+      _fixturesFuture = FixturesCache.get(force: force).then((fixtures) async {
         try {
           final activeSports = fixtures
               .map((f) => _leagueToOddsSport[f.competitionCode.toUpperCase()])
@@ -471,7 +469,7 @@ class _FixturesTabState extends State<FixturesTab> {
       ),
     );
   }
-  // ---- time window filter -------------------------------------------------
+    // ---- time window filter -------------------------------------------------
 
   List<FixtureModel> _applyTimeWindow(List<FixtureModel> list) {
     final h = _windowHours;
@@ -1023,7 +1021,7 @@ class _FixturesTabState extends State<FixturesTab> {
                 ),
               ],
             ),
-
+            
           // Odds
           _sectionTitle('Odds'),
           Text(
@@ -1207,7 +1205,7 @@ class _FixturesTabState extends State<FixturesTab> {
             _buildLeagueControls(leagues),
             Expanded(
               child: RefreshIndicator(
-                onRefresh: () async => _loadFixtures(),
+                onRefresh: () async => _loadFixtures(force: true),
                 child: leagues.isEmpty
                     ? ListView(
                         children: [
@@ -1294,7 +1292,7 @@ Future<_SlipsData> _fetch() async {
 
     List<FixtureModel> fixtures = _fixtures;
     try {
-      fixtures = await ApiService.fetchFixtures();
+      fixtures = await FixturesCache.get();
     } catch (e) {
       debugPrint('Could not load fixtures for slip evaluation: $e');
     }
@@ -1440,7 +1438,7 @@ if (suggested != null) {
                   ),
                   _buildExtraSlipSection(
                     context,
-                    heading: '\u{1F451} POWERHOUSE TOP-OF-TABLE (5-10X)',
+                    heading: '\u{1F451} POWERHOUSE TOP-OF-TABLE',
                     lockedName: 'Powerhouse Slip',
                     emptyText:
                         'No powerhouse slip yet. $why',
@@ -1451,7 +1449,7 @@ if (suggested != null) {
                   ),
                   _buildExtraSlipSection(
                     context,
-                    heading: '\u{1F3AF} DAILY SINGLE BANKER (1.90-2.20X)',
+                    heading: '\u{1F3AF} DAILY SINGLE BANKER',
                     lockedName: 'Daily Single Banker',
                     emptyText:
                          'No banker pick yet. $why',
