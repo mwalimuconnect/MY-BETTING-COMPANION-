@@ -76,6 +76,37 @@ jobs:
             fi
           done
 
+      - name: Enable in-app APK install
+        run: |
+          F=android/app/src/main/AndroidManifest.xml
+          grep -q "REQUEST_INSTALL_PACKAGES" $F || sed -i 's|<application|<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>\n    <application|' $F
+          mkdir -p android/app/src/main/res/xml
+          cat > android/app/src/main/res/xml/file_paths.xml <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <paths>
+              <cache-path name="updates" path="." />
+          </paths>
+          XML
+          python3 - <<'PY'
+          p = "android/app/src/main/AndroidManifest.xml"
+          s = open(p, encoding="utf-8").read()
+          if "FileProvider" not in s:
+              block = """
+              <provider
+                  android:name="androidx.core.content.FileProvider"
+                  android:authorities="${applicationId}.fileprovider"
+                  android:exported="false"
+                  android:grantUriPermissions="true">
+                  <meta-data
+                      android:name="android.support.FILE_PROVIDER_PATHS"
+                      android:resource="@xml/file_paths" />
+              </provider>
+          """
+              s = s.replace("</application>", block + "</application>", 1)
+              open(p, "w", encoding="utf-8").write(s)
+          print("manifest updated for in-app install")
+          PY
+
       - name: Use Stable Gradle Distribution URL
         run: |
           PROPS_FILE="android/gradle/wrapper/gradle-wrapper.properties"
