@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'fixture_model.dart';
 import 'notification_service.dart';
 import 'pick_evaluator.dart';
+import 'slip_policy.dart';
 import 'slip_access_manager.dart';
 import 'slip_subscription_sheet.dart';
 
@@ -395,7 +396,7 @@ class SlipGenerator {
       case 'Serie A':
         return const _LeagueRule(
           preferredMarkets: {'Over 1.5', '1X2', 'Double Chance'},
-          marketBonuses: {'Over 1.5': 5.0, '1X2': 4.5, 'Double Chance': 4.0},
+          marketBonuses: {'Over 1.5': 5.0, '1X2': 3.5, 'Double Chance': 3.0},
           minOver15Prob: 73.0,
           minUnder45Prob: 76.0,
         );
@@ -421,7 +422,7 @@ class SlipGenerator {
         return const _LeagueRule(
           preferredMarkets: {'Double Chance', 'Ov2.5'},
           blockedMarkets: {'Under 4.5'},
-          marketBonuses: {'Double Chance': 4.5},
+          marketBonuses: {'Double Chance': 3.5},
           minOver15Prob: 78.0,
         );
 
@@ -434,8 +435,7 @@ class SlipGenerator {
         );
     }
   }
-
-  // ------------------------------------------------------------
+    // ------------------------------------------------------------
   // Probability / odds helpers
   // ------------------------------------------------------------
   /// Returns a percentage in (0, 100) or null if missing/invalid.
@@ -467,7 +467,7 @@ class SlipGenerator {
     final double? o25 = percent(f.over25Goals);
     return o25 == null
         ? null
-        : (100.0 - o25 + 22.0).clamp(55.0, 86.0).toDouble();
+        : (100.0 - o25 + 35.0).clamp(65.0, 95.0).toDouble();
   }
 
   static double _impliedOdds(double prob) {
@@ -500,19 +500,21 @@ class SlipGenerator {
 
     return true;
   }
-    // ------------------------------------------------------------
+
+  // ------------------------------------------------------------
   // Public entry point
   // ------------------------------------------------------------
   static GeneratedSlip? generateTargetSlip(
     List<dynamic> availableFixtures, {
     Set<String>? allowedMarkets,
-    int maxLegs = 7,
+    int? maxLegs,
     int maxLegsPerLeague = 2,
     bool strictPreferredMarketsOnly = false,
     DateTime? targetDay,
   }) {
     // Day the slip is built for (default: today).
     final DateTime day = targetDay ?? DateTime.now();
+    final int legCap = maxLegs ?? SlipPolicy.maxLegs;
 
     final Set<String>? normalizedAllowed =
         (allowedMarkets == null || allowedMarkets.isEmpty)
@@ -548,7 +550,7 @@ class SlipGenerator {
 
     return _selectSlip(
       candidates,
-      maxLegs: maxLegs,
+      maxLegs: legCap,
       maxLegsPerLeague: maxLegsPerLeague,
     );
   }
@@ -575,7 +577,7 @@ class SlipGenerator {
 
     final double? over25 = percent(fixture.over25Goals);
     final double? over15Prob = estimateOver15(fixture);
-    final double? under45Prob = SlipGenerator.estimateUnder45(fixture);
+    final double? under45Prob = estimateUnder45(fixture);
     final double? bttsProb = percent(fixture.btts);
 
     final List<_Candidate> out = [];
@@ -587,6 +589,7 @@ class SlipGenerator {
       required double prob,
     }) {
       final String normMarket = _normalizeMarket(market);
+      if (SlipPolicy.blockedMarkets.contains(normMarket)) return;
 
       if (normalizedAllowed != null &&
           !normalizedAllowed.contains(normMarket)) {
@@ -741,55 +744,48 @@ class SlipGenerator {
     );
   }
 
+  /// Daily slip: the most likely combination of up to [maxLegs] picks (one per
+  /// match, league cap applied) whose total odds reach the 2.0x floor. There
+  /// is no fixed odds window and no single-leg fallback.
   static GeneratedSlip? _selectSlip(
     List<_Candidate> candidates, {
     required int maxLegs,
     required int maxLegsPerLeague,
   }) {
-    final List<_Candidate> picks = [];
-    final Set<String> usedMatches = {};
-    final Map<String, int> leagueCounts = {};
-    double odds = 1.0;
+    List<_Candidate>? best;
+    double bestProb = -1;
+    final List<_Candidate> chosen = [];
 
-    // Pass 1 respects the per-league cap (spreads risk across leagues).
-    // Pass 2 drops the cap so quiet days with few leagues still work.
-    for (final enforceLeagueCap in [true, false]) {
-      for (final c in candidates) {
-        if (picks.length >= maxLegs) break;
-        if (usedMatches.contains(c.match)) continue; // 1 pick per match
-        if (enforceLeagueCap &&
-            (leagueCounts[c.league] ?? 0) >= maxLegsPerLeague) {
+    void dfs(int start, double odds, double prob) {
+      if (chosen.isNotEmpty &&
+          odds >= _comboMinOdds &&
+          odds <= _targetMaxOdds &&
+          prob > bestProb) {
+        best = List<_Candidate>.of(chosen);
+        bestProb = prob;
+      }
+      if (chosen.length >= maxLegs) return;
+      for (var i = start; i < candidates.length; i++) {
+        final _Candidate c = candidates[i];
+        if (chosen.any((x) => x.match == c.match)) continue;
+        if (chosen.where((x) => x.league == c.league).length >=
+            maxLegsPerLeague) {
           continue;
         }
         if (odds * c.odds > _targetMaxOdds) continue;
-
-        picks.add(c);
-        usedMatches.add(c.match);
-        leagueCounts[c.league] = (leagueCounts[c.league] ?? 0) + 1;
-        odds *= c.odds;
-
-        if (odds >= _targetMinOdds && odds <= _targetMaxOdds) {
-          return _buildSlip('\u{1F525} Prolific Value Accumulator', picks, odds);
-        }
+        chosen.add(c);
+        dfs(i + 1, odds * c.odds, prob * (c.prob / 100.0));
+        chosen.removeLast();
       }
     }
 
-    if (picks.isEmpty) return null;
-
-    if (odds >= _comboMinOdds) {
-      return _buildSlip(
-        odds <= _targetMinOdds
-            ? '\u26A1 Daily Value Combo (2-5x)'
-            : '\u26A1 Custom Combo Slip',
-        picks,
-        odds,
-      );
-    }
-
-    return _buildSlip('\u26A1 Light Slate Combo', picks, odds);
+    dfs(0, 1.0, 1.0);
+    final List<_Candidate>? picks = best;
+    if (picks == null) return null;
+    final double total = picks.fold<double>(1.0, (p, c) => p * c.odds);
+    return _buildSlip(_titled('\u{1F525} Daily Slip', total), picks, total);
   }
-
-  // ====================================================================
+    // ====================================================================
   // Shared helpers for the Powerhouse and Banker slips
   // ====================================================================
 
@@ -823,10 +819,14 @@ class SlipGenerator {
         'kickoff': l.kickoffIso,
       };
 
-  static GeneratedSlip _slipFromLegs(String title, List<_Leg> legs) {
+  /// Title that states the slip's total odds, for example "Daily Slip 2.34x".
+  static String _titled(String prefix, double odds) =>
+      '$prefix ${odds.toStringAsFixed(2)}x';
+
+  static GeneratedSlip _slipFromLegs(String prefix, List<_Leg> legs) {
     final double total = legs.fold<double>(1.0, (p, l) => p * l.odds);
     return GeneratedSlip(
-      title: title,
+      title: _titled(prefix, total),
       totalOdds: _round2(total),
       selections: legs.map(_legMap).toList(),
     );
@@ -836,7 +836,7 @@ class SlipGenerator {
   // Powerhouse / Top-of-Table slip
   // ====================================================================
   static const int powerhouseMaxLegs = 5;
-  static const double powerhouseMinOdds = 5.0;
+  static const double powerhouseMinOdds = 2.0;
   static const double powerhouseMaxOdds = 10.0;
 
   /// Only confident favourites go in (win chance, in percent).
@@ -1014,7 +1014,7 @@ class SlipGenerator {
           fallbackOdds = odds;
         }
       }
-      if (i >= pool.length || chosen.length >= powerhouseMaxLegs) return;
+      if (i >= pool.length || chosen.length >= SlipPolicy.maxLegs) return;
 
       dfs(i + 1, odds, prob); // leave this match out
       for (final opt in pool[i]) {
@@ -1029,14 +1029,17 @@ class SlipGenerator {
     dfs(0, 1.0, 1.0);
 
     if (best != null) {
-      return _slipFromLegs('\u{1F451} Powerhouse Top-of-Table Slip', best!);
+      return _slipFromLegs('\u{1F451} Powerhouse Slip', best!);
     }
-    if (fallback != null && fallbackOdds >= 2.0) {
-      return _slipFromLegs('\u{1F451} Powerhouse Light Slip', fallback!);
+    if (fallback != null &&
+        fallbackOdds >= 2.0 &&
+        (SlipPolicy.singleLegFallback || fallback!.length >= 2)) {
+      return _slipFromLegs('\u{1F451} Powerhouse Slip', fallback!);
     }
     return null;
   }
-    // ====================================================================
+
+  // ====================================================================
   // Daily Single Banker
   // ====================================================================
   static const double bankerMinOdds = 1.90;
@@ -1119,6 +1122,16 @@ class SlipGenerator {
     );
   }
 
+  /// Today and tomorrow in one sentence. A slip falls back to tomorrow's
+  /// matches when today has too few left, so both days matter.
+  static String diagnoseText(List<dynamic> fixtures) {
+    final DateTime now = DateTime.now();
+    final today = diagnose(fixtures, now);
+    final tomorrow = diagnose(fixtures, now.add(const Duration(days: 1)));
+    return '${today.summary} Tomorrow: ${tomorrow.upcoming} fixtures, '
+        '${tomorrow.withPrediction} with predictions.';
+  }
+
   /// Counts where fixtures drop out on the way to a slip, so the app can say
   /// why a slip is missing instead of staying silent.
   static SlipDiagnosis diagnose(List<dynamic> fixtures, DateTime day) {
@@ -1150,7 +1163,6 @@ class SlipGenerator {
     );
   }
 }
-
 //=================================
 // ProtectedSystemSlipCard
 //=================================
