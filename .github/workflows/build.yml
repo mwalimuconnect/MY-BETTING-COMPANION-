@@ -64,13 +64,15 @@ jobs:
           sed -i 's/FlutterActivity/FlutterFragmentActivity/g' "$MAIN"
           grep -n "FragmentActivity" "$MAIN"
 
-          # 3. local_auth needs minSdk 23 (Kotlin DSL and Groovy forms)
+          # 3. local_auth needs minSdk 23, and the plugins need compileSdk 35
           for G in android/app/build.gradle.kts android/app/build.gradle; do
             if [ -f "$G" ]; then
               sed -i 's/minSdk = flutter\.minSdkVersion/minSdk = 23/' "$G"
               sed -i 's/minSdkVersion flutter\.minSdkVersion/minSdkVersion 23/' "$G"
-              echo "minSdk lines in $G:"
-              grep -n "minSdk" "$G"
+              sed -i 's/compileSdk = flutter\.compileSdkVersion/compileSdk = 35/' "$G"
+              sed -i 's/compileSdkVersion flutter\.compileSdkVersion/compileSdkVersion 35/' "$G"
+              echo "SDK lines in $G:"
+              grep -n "minSdk\|compileSdk" "$G"
             fi
           done
 
@@ -212,7 +214,11 @@ jobs:
 
       - name: Build Release APK via Flutter CLI
         run: |
-          flutter build apk --release --no-pub
+          # Build number and name follow the run number, so each release has a
+          # higher Android version code and the in-app update check can compare them.
+          flutter build apk --release --no-pub \
+            --build-number=${{ github.run_number }} \
+            --build-name=1.0.${{ github.run_number }}
 
       - name: Verify APK permissions
         run: |
