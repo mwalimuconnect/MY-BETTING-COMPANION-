@@ -324,8 +324,7 @@ for (let i = 0; i <= MAX_GOALS; i++) {
       away: x.away,
       score: `${x.hg}-${x.ag}`,
     }));
-
-  return {
+    return {
     homeWinProb,
     drawProb,
     awayWinProb,
@@ -581,7 +580,7 @@ async function fetchExtraLeagueFixtures() {
           },
         });
       }
-
+      
       console.log(`API-Football ${dateStr}: ${list.length} total fixtures, ${matched} in your leagues`);
     } catch (err) {
       const status = err.response && err.response.status;
@@ -611,6 +610,36 @@ function requestMatches(dateFrom, dateTo) {
   });
 }
 
+const PAST_CACHE_MS = 10 * 60 * 1000;
+let pastCache = { data: null, fetchedAt: 0 };
+
+// Last 7 days of finished matches. Retried once, and if both attempts fail the
+// last good copy is used, so finished matches don't vanish for a minute.
+async function fetchPastMatches() {
+  if (pastCache.data && Date.now() - pastCache.fetchedAt < PAST_CACHE_MS) {
+    return pastCache.data;
+  }
+  if (!FOOTBALL_DATA_TOKEN) throw new Error('no football-data token');
+
+  let lastErr = null;
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      const r = await requestMatches(utcDateOffset(-DAYS_BACK), utcDateOffset(0));
+      const data = r.data.matches || [];
+      pastCache = { data, fetchedAt: Date.now() };
+      return data;
+    } catch (e) {
+      lastErr = e;
+      console.error(`football-data (past) attempt ${attempt} failed:`, e.message);
+    }
+  }
+  if (pastCache.data) {
+    console.warn('Using the last good copy of past matches');
+    return pastCache.data;
+  }
+  throw lastErr;
+}
+
 async function fetchMatchWindow() {
   const now = Date.now();
   if (cache.data && now - cache.fetchedAt < CACHE_TTL_MS) {
@@ -618,7 +647,7 @@ async function fetchMatchWindow() {
   }
      
   const [pastR, futureR, extraR] = await Promise.allSettled([
-  FOOTBALL_DATA_TOKEN ? requestMatches(utcDateOffset(-DAYS_BACK), utcDateOffset(0)) : Promise.reject(new Error('no football-data token')),
+  fetchPastMatches(),
   FOOTBALL_DATA_TOKEN ? requestMatches(utcDateOffset(0), utcDateOffset(DAYS_AHEAD + 1)) : Promise.reject(new Error('no football-data token')),
   fetchExtraLeagueFixtures(),
 ]);
@@ -626,7 +655,7 @@ async function fetchMatchWindow() {
   if (futureR.status === 'rejected') console.error('football-data (future) failed:', futureR.reason && futureR.reason.message);
   if (extraR.status === 'rejected') console.error('API-Football failed:', extraR.reason && extraR.reason.message);
 
-  const past = pastR.status === 'fulfilled' ? pastR.value.data.matches || [] : [];
+  const past = pastR.status === 'fulfilled' ? pastR.value : [];
   const future = futureR.status === 'fulfilled' ? futureR.value.data.matches || [] : [];
   const extra = extraR.status === 'fulfilled' ? extraR.value || [] : [];
 
@@ -738,7 +767,7 @@ async function cachedApiFootballTable(cacheKey, endpoint, params, mapper) {
       params,
       timeout: 20000,
     });
-
+    
     if (hasApiErrors(res.data)) {
       const e = new Error('API-Football: ' + JSON.stringify(res.data.errors));
       e.planBlocked = Boolean(res.data.errors.plan);
@@ -984,7 +1013,6 @@ app.get('/api/team-insights', async (req, res) => {
     res.status(500).json({ error: 'Failed to fetch team insights' });
   }
 });
-
 // ---------- User Access & Subscription Schema & Routes ----------
 const crypto = require('crypto');
 const DAY_MS = 24 * 60 * 60 * 1000;
