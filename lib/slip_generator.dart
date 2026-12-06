@@ -757,7 +757,7 @@ class SlipGenerator {
     final List<_Candidate> chosen = [];
 
     void dfs(int start, double odds, double prob) {
-      if (chosen.isNotEmpty &&
+      if (chosen.length >= (SlipPolicy.singleLegFallback ? 1 : 2) &&
           odds >= _comboMinOdds &&
           odds <= _targetMaxOdds &&
           prob > bestProb) {
@@ -785,7 +785,8 @@ class SlipGenerator {
     final double total = picks.fold<double>(1.0, (p, c) => p * c.odds);
     return _buildSlip(_titled('\u{1F525} Daily Slip', total), picks, total);
   }
-    // ====================================================================
+
+  // ====================================================================
   // Shared helpers for the Powerhouse and Banker slips
   // ====================================================================
 
@@ -1001,7 +1002,7 @@ class SlipGenerator {
     final chosen = <_Leg>[];
 
     void dfs(int i, double odds, double prob) {
-      if (chosen.isNotEmpty) {
+      if (chosen.length >= (SlipPolicy.singleLegFallback ? 1 : 2)) {
         if (odds >= powerhouseMinOdds && odds <= powerhouseMaxOdds) {
           final bool better = prob > bestProb ||
               (prob == bestProb && best != null && chosen.length < best!.length);
@@ -1038,8 +1039,7 @@ class SlipGenerator {
     }
     return null;
   }
-
-  // ====================================================================
+    // ====================================================================
   // Daily Single Banker
   // ====================================================================
   static const double bankerMinOdds = 1.90;
@@ -1163,6 +1163,7 @@ class SlipGenerator {
     );
   }
 }
+
 //=================================
 // ProtectedSystemSlipCard
 //=================================
