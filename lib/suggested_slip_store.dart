@@ -8,6 +8,7 @@ import 'fixture_model.dart';
 import 'notification_service.dart';
 import 'pick_evaluator.dart';
 import 'slip_generator.dart';
+import 'slip_policy.dart';
 
 //=========================================================================
 // suggested_slip_store.dart
@@ -425,6 +426,7 @@ Widget buildBrightDayHeader(String dateStr) {
     ),
   );
 }
+
 Widget _statusPill(String label, Color fg, Color bg) {
   return Container(
     margin: const EdgeInsets.only(right: 4),
@@ -444,7 +446,6 @@ Widget _statusPill(String label, Color fg, Color bg) {
     ),
   );
 }
-
 Widget _buildLegStatusChip(String status) {
   switch (status) {
     case 'won':
@@ -968,7 +969,7 @@ class SlipChannel {
       }
     });
   }
-  
+
   /// Stores the final result of individual legs (index -> 'won' or 'lost') so
   /// they stay visible after the matches leave the fixtures feed.
   Future<void> saveLegResults(String date, Map<int, String> results) {
@@ -999,8 +1000,7 @@ class SlipChannel {
       }
     });
   }
-
-  // ------------------------------------------------------------ active slip
+    // ------------------------------------------------------------ active slip
   /// Settles stored slips whose matches have all finished and records each
   /// result in the lifetime ledger. Runs whenever fixtures load.
   Future<void> settleFromFixtures(List<FixtureModel> fixtures) async {
@@ -1081,14 +1081,26 @@ class SlipChannel {
   /// The generators only use matches that have not started yet, so later in
   /// the day there may be too few left to build today's slip. In that case
   /// tomorrow's slip is prepared instead of showing nothing.
+  /// True when a stored slip no longer follows the current rules, for example
+  /// a single-leg slip saved before the 2-leg minimum was in place.
+  bool _breaksRules(SuggestedSlip s) {
+    final int minLegs = SlipPolicy.singleLegFallback ? 1 : 2;
+    return s.selections.length < minLegs ||
+        s.selections.length > SlipPolicy.maxLegs ||
+        s.totalOdds < 2.0;
+  }
+
   Future<void> refresh(List<FixtureModel> fixtures) async {
     try {
       final prefs = await SharedPreferences.getInstance();
       final todayStr = todayDayKey();
       final existing = await load();
 
-      // Today's slip already exists: keep it and make sure it is in history.
-      if (existing != null && existing.date == todayStr) {
+      // Today's slip exists and follows the current rules: keep it and make
+      // sure it is in history. A slip that breaks the rules is rebuilt below.
+      if (existing != null &&
+          existing.date == todayStr &&
+          !_breaksRules(existing)) {
         await saveSlipForHistory(existing);
         return;
       }
@@ -1223,6 +1235,7 @@ class SuggestedSlipStore {
 
   /// Builds today's daily slip, Powerhouse slip and Daily Single Banker.
   static Future<void> refresh(List<FixtureModel> fixtures) async {
+    await SlipPolicy.refresh(); // adopt the latest rules before building
     for (final c in channels) {
       await c.refresh(fixtures);
       await c.settleFromFixtures(fixtures);
