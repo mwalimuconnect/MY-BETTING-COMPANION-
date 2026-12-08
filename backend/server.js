@@ -324,7 +324,8 @@ for (let i = 0; i <= MAX_GOALS; i++) {
       away: x.away,
       score: `${x.hg}-${x.ag}`,
     }));
-    return {
+
+  return {
     homeWinProb,
     drawProb,
     awayWinProb,
@@ -580,7 +581,7 @@ async function fetchExtraLeagueFixtures() {
           },
         });
       }
-      
+
       console.log(`API-Football ${dateStr}: ${list.length} total fixtures, ${matched} in your leagues`);
     } catch (err) {
       const status = err.response && err.response.status;
@@ -767,7 +768,7 @@ async function cachedApiFootballTable(cacheKey, endpoint, params, mapper) {
       params,
       timeout: 20000,
     });
-    
+
     if (hasApiErrors(res.data)) {
       const e = new Error('API-Football: ' + JSON.stringify(res.data.errors));
       e.planBlocked = Boolean(res.data.errors.plan);
@@ -870,7 +871,6 @@ app.get('/api/standings/:code', async (req, res) => {
     return sendTableError(res, `Standings ${code}`, err);
   }
 });
-
 app.get('/api/scorers/:code', async (req, res) => {
   const code = String(req.params.code || '').toUpperCase();
   if (!ALL_COMPETITIONS.includes(code)) return res.status(400).json({ error: 'Unknown competition' });
@@ -1013,6 +1013,7 @@ app.get('/api/team-insights', async (req, res) => {
     res.status(500).json({ error: 'Failed to fetch team insights' });
   }
 });
+
 // ---------- User Access & Subscription Schema & Routes ----------
 const crypto = require('crypto');
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -1196,7 +1197,6 @@ app.post('/api/access/reset-pin', async (req, res) => {
     res.status(500).json({ error: 'Server error resetting PIN' });
   }
 });
-
 // POST /api/access/grant - Activates a subscription plan
 app.post('/api/access/grant', async (req, res) => {
   try {
@@ -1289,20 +1289,24 @@ async function latestRelease() {
   if (releaseCache.data && Date.now() - releaseCache.at < RELEASE_CACHE_MS) {
     return releaseCache.data;
   }
-  const res = await axios.get(
-    `https://api.github.com/repos/${RELEASE_REPO}/releases/latest`,
-    { headers: { 'User-Agent': 'my-betting-companion' }, timeout: 15000 }
-  );
-
-  const tag = res.data.tag_name || '';                 // e.g. v1.0.42
+  // github.com redirects /releases/latest to the newest tag. This avoids the
+  // GitHub API, whose unauthenticated limit is shared by Render's IP addresses.
+  const res = await axios.get(`https://github.com/${RELEASE_REPO}/releases/latest`, {
+    maxRedirects: 0,
+    validateStatus: (code) => code === 301 || code === 302,
+    timeout: 15000,
+  });
+  const location = res.headers.location || '';   // ...releases/tag/v1.0.42
+  const tagMatch = location.match(/\/releases\/tag\/([^/?#]+)$/);
+  if (!tagMatch) throw new Error(`could not read the latest tag from "${location}"`);
+  const tag = decodeURIComponent(tagMatch[1]);
   const buildMatch = tag.match(/(\d+)$/);
-  const apk = (res.data.assets || []).find((a) => a.name === 'app-release.apk');
 
   const data = {
     latestBuildNumber: buildMatch ? Number(buildMatch[1]) : 0,
     latestVersionName: tag.replace(/^v/, ''),
-    githubApkUrl: apk ? apk.browser_download_url : null,
-    releaseNotes: res.data.body || '',
+    githubApkUrl: `https://github.com/${RELEASE_REPO}/releases/download/${tag}/app-release.apk`,
+    releaseNotes: '',
   };
   releaseCache = { at: Date.now(), data };
   return data;
@@ -1353,4 +1357,4 @@ app.get('/api/app-download', async (req, res) => {
 
 app.listen(PORT, '0.0.0.0', () => {
   console.log(`Server active on port ${PORT}`);
-});
+});                 
