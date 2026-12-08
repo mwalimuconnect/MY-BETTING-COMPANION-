@@ -13,6 +13,7 @@ import 'match_intel.dart';
 import 'slip_access_manager.dart';
 import 'access_gate.dart';
 import 'fixtures_cache.dart';
+import 'app_update.dart';
 import 'h2h_section.dart';
 import 'slip_subscription_sheet.dart';
 import 'pick_evaluator.dart';
@@ -84,6 +85,15 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
   int _currentIndex = 0; // Starts on Bankroll (leftmost tab)
   final Set<int> _visited = {0}; // tabs opened at least once
 final GlobalKey _bankrollKey = GlobalKey();
+  @override
+  void initState() {
+    super.initState();
+    // Asks the backend whether a newer build exists and shows the prompt if so.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) AppUpdate.promptIfNeeded(context);
+    });
+  }
+
   Widget _buildCurrentTab() {
     return IndexedStack(
       index: _currentIndex,
@@ -450,7 +460,6 @@ class _FixturesTabState extends State<FixturesTab> {
       });
     });
   }
-
   Future<void> _safely(Future<void> Function() action) async {
     try {
       await action();
@@ -470,7 +479,7 @@ class _FixturesTabState extends State<FixturesTab> {
       ),
     );
   }
-    // ---- time window filter -------------------------------------------------
+  // ---- time window filter -------------------------------------------------
 
   List<FixtureModel> _applyTimeWindow(List<FixtureModel> list) {
     final h = _windowHours;
@@ -998,7 +1007,8 @@ class _FixturesTabState extends State<FixturesTab> {
                 ),
               ],
             ),
-            // Odds
+
+          // Odds
           _sectionTitle('Odds'),
           Text(
             fixture.odds > 0
@@ -1041,9 +1051,8 @@ class _FixturesTabState extends State<FixturesTab> {
             ],
           ),    
         );
-       }
-
-  // ---- one league flap ----------------------------------------------------
+  }
+    // ---- one league flap ----------------------------------------------------
 
   Widget _buildLeagueTile(String league, List<FixtureModel> matches) {
     final bool pinned = _pinnedLeagues.contains(league);
@@ -1574,7 +1583,8 @@ if (suggested != null) {
       ),
     );
   }
-    Widget _archiveSuggestedCard(
+
+  Widget _archiveSuggestedCard(
     BuildContext context,
     SuggestedSlip slip,
     List<FixtureModel> fixtures,
