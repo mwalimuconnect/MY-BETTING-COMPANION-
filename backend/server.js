@@ -244,9 +244,8 @@ function buildRatings(matches) {
       hg: gh,
       ag: ga,
     });
-  }
-
-  for (const t of Object.values(teams)) t.recent = t.recent.slice(-5);
+}
+for (const t of Object.values(teams)) t.recent = t.recent.slice(-5);
 
   const n = finished.length;
   const avgHome = homeGoals / n;
@@ -285,7 +284,8 @@ for (let i = 0; i <= MAX_GOALS; i++) {
     if (i > 0 && j > 0) pBtts += p;
   }
 }
-const homeWinProb = Math.round((pH / total) * 100);
+
+  const homeWinProb = Math.round((pH / total) * 100);
   const awayWinProb = Math.round((pA / total) * 100);
   const drawProb = 100 - homeWinProb - awayWinProb;
 
@@ -498,7 +498,6 @@ app.get('/api/fixtures', async (req, res) => {
     return res.status(500).json({ error: 'Failed to load fixtures' });
   }
 });
-
 // ---------- Extra Global Leagues via API-Football ----------
 let extraFixturesCache = { data: [], fetchedAt: 0 };
 let extraLastFailAt = 0;
@@ -604,7 +603,8 @@ async function fetchExtraLeagueFixtures() {
   extraFixturesCache = { data: results, fetchedAt: now };
   console.log(`API-Football: ${results.length} fixtures fetched across ${Object.keys(EXTRA_LEAGUES).length} global leagues`);
   return results;
-        }
+}
+
 // ---------- Fetching + cache (football-data.org + API-Football) ----------
 let cache = { data: null, fetchedAt: 0 };
 
@@ -801,9 +801,8 @@ function sendTableError(res, label, err) {
   if (status === 429) return res.status(503).json({ error: 'Rate limited, try again in a minute' });
   if (status === 403) return res.status(403).json({ error: 'Not available on current API plan' });
   return res.status(502).json({ error: 'Could not load data' });
-}
-
-app.get('/api/standings/:code', async (req, res) => {
+      }
+      app.get('/api/standings/:code', async (req, res) => {
   const code = String(req.params.code || '').toUpperCase();
   if (!ALL_COMPETITIONS.includes(code)) return res.status(400).json({ error: 'Unknown competition' });
 
@@ -909,8 +908,9 @@ app.get('/api/scorers/:code', async (req, res) => {
     } catch (err) {
       return sendTableError(res, `API-Football Scorers ${code}`, err);
     }
-    }
-    if (!FOOTBALL_DATA_TOKEN) return res.status(503).json({ error: 'Server token not set' });
+  }
+
+  if (!FOOTBALL_DATA_TOKEN) return res.status(503).json({ error: 'Server token not set' });
   try {
     const data = await cachedFootballData(
       `scorers:${code}`,
@@ -968,44 +968,62 @@ app.get('/api/odds/:sport', async (req, res) => {
 const teamInsightsCache = new Map();
 const CACHE_DURATION_MS = 6 * 60 * 60 * 1000;
 
-// GET /api/team/:id/recent?code=PL -> a team's last five finished matches,
-// newest first, with its attack and defence ratings. Cards and corners are
-// null until a stats source is restored.
-app.get('/api/team/:id/recent', (req, res) => {
-  const teamId = req.params.id;
-  const wanted = String(req.query.code || '').toUpperCase();
-  const codes = wanted ? [wanted] : Object.keys(ratings);
+// Shapes one team's rating and its last five matches, or null if the team
+// is not in the ratings for that competition.
+function teamRecentPayload(code, teamId) {
+  const r = ratings[code];
+  const t = r && r.teams[teamId];
+  if (!t || t.n === 0) return null;
 
-  for (const code of codes) {
-    const r = ratings[code];
-    const t = r && r.teams[teamId];
-    if (!t || t.n === 0) continue;
+  const K = SHRINK_GAMES;
+  const attack = (t.gf + K * r.avgTeam) / (t.n + K) / r.avgTeam;
+  const defence = (t.ga + K * r.avgTeam) / (t.n + K) / r.avgTeam;
 
-    const K = SHRINK_GAMES;
-    const attack = (t.gf + K * r.avgTeam) / (t.n + K) / r.avgTeam;
-    const defence = (t.ga + K * r.avgTeam) / (t.n + K) / r.avgTeam;
+  return {
+    teamId,
+    team: (r.names || {})[teamId] || '',
+    competition: code,
+    matchesPlayed: t.n,
+    avgGoalsFor: +(t.gf / t.n).toFixed(2),
+    avgGoalsAgainst: +(t.ga / t.n).toFixed(2),
+    attackRating: +attack.toFixed(2),   // above 1 scores more than the league average
+    defenceRating: +defence.toFixed(2), // below 1 concedes less than the league average
+    last5: [...t.recent].reverse().map((m) => ({
+      date: formatEatDate(m.utcDate),
+      venue: m.venue,                   // H = home, A = away
+      opponent: m.opponent,
+      score: `${m.gf}-${m.ga}`,
+      result: m.result,                 // W, D or L for this team
+      goalsFor: m.gf,
+      goalsAgainst: m.ga,
+      cards: null,                      // N/A until a stats source is restored
+      corners: null,
+    })),
+  };
+}
 
-    return res.json({
-      teamId,
-      team: (r.names || {})[teamId] || '',
-      competition: code,
-      matchesPlayed: t.n,
-      avgGoalsFor: +(t.gf / t.n).toFixed(2),
-      avgGoalsAgainst: +(t.ga / t.n).toFixed(2),
-      attackRating: +attack.toFixed(2),   // above 1 scores more than the league average
-      defenceRating: +defence.toFixed(2), // below 1 concedes less than the league average
-      last5: [...t.recent].reverse().map((m) => ({
-        date: formatEatDate(m.utcDate),
-        venue: m.venue,                   // H = home, A = away
-        opponent: m.opponent,
-        score: `${m.gf}-${m.ga}`,
-        result: m.result,                 // W, D or L for this team
-        goalsFor: m.gf,
-        goalsAgainst: m.ga,
-        cards: null,
-        corners: null,
-      })),
-    });
+// Finds a team id by the name the fixture displays.
+function findTeamId(code, name) {
+  const r = ratings[code];
+  if (!r || !name) return null;
+  const wanted = name.trim().toLowerCase();
+  for (const [id, shown] of Object.entries(r.names || {})) {
+    if (String(shown).trim().toLowerCase() === wanted) return id;
+  }
+  return null;
+}
+
+// GET /api/team/recent?name=Arsenal&code=PL
+app.get('/api/team/recent', (req, res) => {
+  const code = String(req.query.code || '').toUpperCase();
+  const name = String(req.query.name || '');
+  const codes = code ? [code] : Object.keys(ratings);
+
+  for (const c of codes) {
+    const id = findTeamId(c, name);
+    if (!id) continue;
+    const payload = teamRecentPayload(c, id);
+    if (payload) return res.json(payload);
   }
   res.status(404).json({ error: 'Team not found in the current ratings' });
 });
@@ -1080,6 +1098,7 @@ const userAccessSchema = new mongoose.Schema(
   },
   { timestamps: true }
 );
+
 const UserAccess = mongoose.model('UserAccess', userAccessSchema);
 
 const ADMIN_PHONES = ['254712489816'];
@@ -1150,7 +1169,7 @@ app.post('/api/access/check', async (req, res) => {
     return res.status(500).json({ error: 'Server error checking access' });
   }
 });
-
+    
 // ---------------------------------------------------------------------------
 // POST /api/access/login  { phone, pin }
 // New number: creates the account with the 7-day trial and sets the PIN.
@@ -1374,6 +1393,7 @@ app.get('/api/app-version', async (req, res) => {
     res.status(502).json({ error: 'Could not check for updates' });
   }
 });
+
 app.get('/api/app-download', async (req, res) => {
   try {
     const latest = await latestRelease();
