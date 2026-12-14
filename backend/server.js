@@ -208,12 +208,13 @@ function buildRatings(matches) {
   if (finished.length < MIN_LEAGUE_MATCHES) return null;
 
   const teams = {};
+  const names = {};
   const h2h = {};
   let homeGoals = 0;
   let awayGoals = 0;
 
   const team = (id) => {
-    if (!teams[id]) teams[id] = { gf: 0, ga: 0, n: 0, form: [] };
+    if (!teams[id]) teams[id] = { gf: 0, ga: 0, n: 0, form: [], recent: [] };
     return teams[id];
   };
 
@@ -229,6 +230,10 @@ function buildRatings(matches) {
     a.gf += ga; a.ga += gh; a.n += 1;
     h.form.push(gh > ga ? 'W' : gh === ga ? 'D' : 'L');
     a.form.push(ga > gh ? 'W' : ga === gh ? 'D' : 'L');
+    names[m.homeTeam.id] = m.homeTeam.shortName || m.homeTeam.name;
+    names[m.awayTeam.id] = m.awayTeam.shortName || m.awayTeam.name;
+    h.recent.push({ utcDate: m.utcDate, venue: 'H', opponent: names[m.awayTeam.id], gf: gh, ga: ga, result: gh > ga ? 'W' : gh === ga ? 'D' : 'L' });
+    a.recent.push({ utcDate: m.utcDate, venue: 'A', opponent: names[m.homeTeam.id], gf: ga, ga: gh, result: ga > gh ? 'W' : ga === gh ? 'D' : 'L' });
 
     const pk = pairKey(m.homeTeam.id, m.awayTeam.id);
     if (!h2h[pk]) h2h[pk] = [];
@@ -241,13 +246,15 @@ function buildRatings(matches) {
     });
   }
 
+  for (const t of Object.values(teams)) t.recent = t.recent.slice(-5);
+
   const n = finished.length;
   const avgHome = homeGoals / n;
   const avgAway = awayGoals / n;
   const avgTeam = (avgHome + avgAway) / 2;
   if (avgTeam <= 0) return null;
 
-  return { teams, avgHome, avgAway, avgTeam, h2h };
+  return { teams, names, avgHome, avgAway, avgTeam, h2h };
 }
 
 function predictMatch(code, homeId, awayId, homeName, awayName) {
@@ -278,8 +285,7 @@ for (let i = 0; i <= MAX_GOALS; i++) {
     if (i > 0 && j > 0) pBtts += p;
   }
 }
-
-  const homeWinProb = Math.round((pH / total) * 100);
+const homeWinProb = Math.round((pH / total) * 100);
   const awayWinProb = Math.round((pA / total) * 100);
   const drawProb = 100 - homeWinProb - awayWinProb;
 
@@ -598,8 +604,7 @@ async function fetchExtraLeagueFixtures() {
   extraFixturesCache = { data: results, fetchedAt: now };
   console.log(`API-Football: ${results.length} fixtures fetched across ${Object.keys(EXTRA_LEAGUES).length} global leagues`);
   return results;
-}
-
+        }
 // ---------- Fetching + cache (football-data.org + API-Football) ----------
 let cache = { data: null, fetchedAt: 0 };
 
@@ -871,6 +876,7 @@ app.get('/api/standings/:code', async (req, res) => {
     return sendTableError(res, `Standings ${code}`, err);
   }
 });
+
 app.get('/api/scorers/:code', async (req, res) => {
   const code = String(req.params.code || '').toUpperCase();
   if (!ALL_COMPETITIONS.includes(code)) return res.status(400).json({ error: 'Unknown competition' });
@@ -903,9 +909,8 @@ app.get('/api/scorers/:code', async (req, res) => {
     } catch (err) {
       return sendTableError(res, `API-Football Scorers ${code}`, err);
     }
-  }
-
-  if (!FOOTBALL_DATA_TOKEN) return res.status(503).json({ error: 'Server token not set' });
+    }
+    if (!FOOTBALL_DATA_TOKEN) return res.status(503).json({ error: 'Server token not set' });
   try {
     const data = await cachedFootballData(
       `scorers:${code}`,
@@ -962,6 +967,48 @@ app.get('/api/odds/:sport', async (req, res) => {
 // ---------- Team Insights Route ----------
 const teamInsightsCache = new Map();
 const CACHE_DURATION_MS = 6 * 60 * 60 * 1000;
+
+// GET /api/team/:id/recent?code=PL -> a team's last five finished matches,
+// newest first, with its attack and defence ratings. Cards and corners are
+// null until a stats source is restored.
+app.get('/api/team/:id/recent', (req, res) => {
+  const teamId = req.params.id;
+  const wanted = String(req.query.code || '').toUpperCase();
+  const codes = wanted ? [wanted] : Object.keys(ratings);
+
+  for (const code of codes) {
+    const r = ratings[code];
+    const t = r && r.teams[teamId];
+    if (!t || t.n === 0) continue;
+
+    const K = SHRINK_GAMES;
+    const attack = (t.gf + K * r.avgTeam) / (t.n + K) / r.avgTeam;
+    const defence = (t.ga + K * r.avgTeam) / (t.n + K) / r.avgTeam;
+
+    return res.json({
+      teamId,
+      team: (r.names || {})[teamId] || '',
+      competition: code,
+      matchesPlayed: t.n,
+      avgGoalsFor: +(t.gf / t.n).toFixed(2),
+      avgGoalsAgainst: +(t.ga / t.n).toFixed(2),
+      attackRating: +attack.toFixed(2),   // above 1 scores more than the league average
+      defenceRating: +defence.toFixed(2), // below 1 concedes less than the league average
+      last5: [...t.recent].reverse().map((m) => ({
+        date: formatEatDate(m.utcDate),
+        venue: m.venue,                   // H = home, A = away
+        opponent: m.opponent,
+        score: `${m.gf}-${m.ga}`,
+        result: m.result,                 // W, D or L for this team
+        goalsFor: m.gf,
+        goalsAgainst: m.ga,
+        cards: null,
+        corners: null,
+      })),
+    });
+  }
+  res.status(404).json({ error: 'Team not found in the current ratings' });
+});
 
 app.get('/api/team-insights', async (req, res) => {
   const teamName = req.query.team;
@@ -1033,7 +1080,6 @@ const userAccessSchema = new mongoose.Schema(
   },
   { timestamps: true }
 );
-
 const UserAccess = mongoose.model('UserAccess', userAccessSchema);
 
 const ADMIN_PHONES = ['254712489816'];
@@ -1197,6 +1243,7 @@ app.post('/api/access/reset-pin', async (req, res) => {
     res.status(500).json({ error: 'Server error resetting PIN' });
   }
 });
+
 // POST /api/access/grant - Activates a subscription plan
 app.post('/api/access/grant', async (req, res) => {
   try {
@@ -1327,7 +1374,6 @@ app.get('/api/app-version', async (req, res) => {
     res.status(502).json({ error: 'Could not check for updates' });
   }
 });
-
 app.get('/api/app-download', async (req, res) => {
   try {
     const latest = await latestRelease();
@@ -1357,4 +1403,4 @@ app.get('/api/app-download', async (req, res) => {
 
 app.listen(PORT, '0.0.0.0', () => {
   console.log(`Server active on port ${PORT}`);
-});                 
+});
