@@ -15,6 +15,7 @@ import 'access_gate.dart';
 import 'fixtures_cache.dart';
 import 'app_update.dart';
 import 'h2h_section.dart';
+import 'team_sheet.dart';
 import 'slip_subscription_sheet.dart';
 import 'pick_evaluator.dart';
 import 'slip_generator.dart';
@@ -460,6 +461,7 @@ class _FixturesTabState extends State<FixturesTab> {
       });
     });
   }
+
   Future<void> _safely(Future<void> Function() action) async {
     try {
       await action();
@@ -736,7 +738,7 @@ class _FixturesTabState extends State<FixturesTab> {
     );
   }
 
-  Widget _formDots(String label, List<String> form) {
+  Widget _formDots(String label, List<String> form, String competitionCode) {
     Color colorFor(String r) {
       switch (r.toUpperCase()) {
         case 'W':
@@ -755,10 +757,16 @@ class _FixturesTabState extends State<FixturesTab> {
       child: Row(
         children: [
           Expanded(
-            child: Text(
-              label,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 12),
+            child: GestureDetector(
+              onTap: () => showTeamSheet(context, label, competitionCode),
+              child: Text(
+                label,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 12,
+                  decoration: TextDecoration.underline,
+                ),
+              ),
             ),
           ),
           if (form.isEmpty)
@@ -859,6 +867,57 @@ class _FixturesTabState extends State<FixturesTab> {
     );
   }
 
+  /// Green tick if the market came true in the finished match, red cross if not.
+  /// Nothing is shown before the match finishes.
+  Widget _resultMark(FixtureModel fixture, String pick) {
+    if (!fixture.effectiveIsFinished || fixture.actualScore.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    final bool? won = evaluatePick(
+      pick: pick,
+      home: fixture.homeTeam,
+      away: fixture.awayTeam,
+      score: fixture.actualScore,
+    );
+    if (won == null) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(left: 6),
+      child: Icon(
+        won ? Icons.check_circle : Icons.cancel,
+        size: 16,
+        color: won ? Colors.green : Colors.red,
+      ),
+    );
+  }
+
+  /// An insight row whose percentage gets a tick or cross once the match ends.
+  Widget _kvMarket(
+    FixtureModel fixture,
+    String label,
+    String value,
+    String pick,
+  ) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 2),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(label, style: TextStyle(fontSize: 12, color: mutedText(context))),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                value,
+                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+              ),
+              if (value != 'N/A') _resultMark(fixture, pick),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   List<Widget> _buildExtendedInsightsWidgets(FixtureModel fixture) {
     // Every row is always shown. A row with no data says N/A.
     String text(String v) => v.trim().isEmpty ? 'N/A' : v;
@@ -867,10 +926,10 @@ class _FixturesTabState extends State<FixturesTab> {
         fixture.anytimeScorers.isEmpty ? null : fixture.anytimeScorers.first;
 
     return [
-      _kv('Over 1.5 goals', text(fixture.over15Goals)),
-      _kv('Over 2.5 goals', text(fixture.over25Goals)),
-      _kv('Under 4.5 goals', text(fixture.under45Goals)),
-      _kv('Both teams to score', text(fixture.btts)),
+      _kvMarket(fixture, 'Over 1.5 goals', text(fixture.over15Goals), 'Over 1.5 Goals'),
+      _kvMarket(fixture, 'Over 2.5 goals', text(fixture.over25Goals), 'Over 2.5 Goals'),
+      _kvMarket(fixture, 'Under 4.5 goals', text(fixture.under45Goals), 'Under 4.5 Goals'),
+      _kvMarket(fixture, 'Both teams to score', text(fixture.btts), 'BTTS Yes'),
       _kv('1st half goals prob', pct(fixture.firstHalfGoalsProb)),
       _kv('2nd half goals prob', pct(fixture.secondHalfGoalsProb)),
       _kv('Corners over 9.5', 'N/A'),
@@ -1007,8 +1066,7 @@ class _FixturesTabState extends State<FixturesTab> {
                 ),
               ],
             ),
-
-          // Odds
+     // Odds
           _sectionTitle('Odds'),
           Text(
             fixture.odds > 0
@@ -1023,8 +1081,8 @@ class _FixturesTabState extends State<FixturesTab> {
 
           // Form
           _sectionTitle('Form'),
-          _formDots(fixture.homeTeam, fixture.homeForm),
-          _formDots(fixture.awayTeam, fixture.awayForm),
+          _formDots(fixture.homeTeam, fixture.homeForm, fixture.competitionCode),
+          _formDots(fixture.awayTeam, fixture.awayForm, fixture.competitionCode),
 
           // Insights
           _sectionTitle('Insights'),
@@ -1051,8 +1109,9 @@ class _FixturesTabState extends State<FixturesTab> {
             ],
           ),    
         );
-  }
-    // ---- one league flap ----------------------------------------------------
+       }
+
+  // ---- one league flap ----------------------------------------------------
 
   Widget _buildLeagueTile(String league, List<FixtureModel> matches) {
     final bool pinned = _pinnedLeagues.contains(league);
@@ -1970,8 +2029,7 @@ if (suggested != null) {
       ),
     );
   }
-
- Widget _buildLockedExtraCard(BuildContext context, String name) {
+  Widget _buildLockedExtraCard(BuildContext context, String name) {
     return Card(
       color: ticketCardBg(context),
       margin: const EdgeInsets.fromLTRB(12, 4, 12, 12),
