@@ -1066,7 +1066,8 @@ class _FixturesTabState extends State<FixturesTab> {
                 ),
               ],
             ),
-     // Odds
+
+          // Odds
           _sectionTitle('Odds'),
           Text(
             fixture.odds > 0
@@ -1110,7 +1111,6 @@ class _FixturesTabState extends State<FixturesTab> {
           ),    
         );
        }
-
   // ---- one league flap ----------------------------------------------------
 
   Widget _buildLeagueTile(String league, List<FixtureModel> matches) {
@@ -1501,6 +1501,21 @@ if (suggested != null) {
   }
 /// Result of one leg: the stored result first (it survives after the match
   /// leaves the fixtures feed), otherwise worked out from the finished match.
+  /// "  |  FT 2-1" for a finished leg, or "" while the match is still open.
+  String _scoreSuffix(Map<String, dynamic> leg, List<FixtureModel> fixtures) {
+    final String key = (leg['fixtureKey'] ?? '').toString();
+    final String matchText = (leg['match'] ?? '').toString().toLowerCase();
+    for (final f in fixtures) {
+      if (!f.effectiveIsFinished) continue;
+      final bool sameKey = key.isNotEmpty && f.key == key;
+      final bool sameNames = matchText.contains(f.homeTeam.toLowerCase()) &&
+          matchText.contains(f.awayTeam.toLowerCase());
+      if (!sameKey && !sameNames) continue;
+      return f.actualScore.isEmpty ? '' : '  |  FT ${f.actualScore}';
+    }
+    return '';
+  }
+
   bool? _legWon(Map<String, dynamic> leg, List<FixtureModel> fixtures) {
     final stored = (leg['legResult'] ?? '').toString();
     if (stored == 'won') return true;
@@ -1642,7 +1657,6 @@ if (suggested != null) {
       ),
     );
   }
-
   Widget _archiveSuggestedCard(
     BuildContext context,
     SuggestedSlip slip,
@@ -1710,7 +1724,7 @@ if (suggested != null) {
                                 fontWeight: FontWeight.w600, fontSize: 12),
                           ),
                           Text(
-                            'Prediction: ${slip.selections[i]['prediction']}',
+                            'Prediction: ${slip.selections[i]['prediction']}${_scoreSuffix(slip.selections[i], fixtures)}',
                             style: TextStyle(
                                 fontSize: 11, color: mutedText(context)),
                           ),
@@ -1887,7 +1901,7 @@ if (suggested != null) {
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            'Prediction: ${slip.selections[i]['prediction']}',
+                            'Prediction: ${slip.selections[i]['prediction']}${_scoreSuffix(slip.selections[i], fixtures)}',
                             style: TextStyle(
                                 fontSize: 12, color: mutedText(context)),
                           ),
