@@ -421,7 +421,6 @@ class IntelFlags {
     );
   }
 }
-
 //=========================================================================
 // 2. MatchIntelService: fetch from the server and keep a local cache
 //=========================================================================
@@ -444,7 +443,8 @@ class MatchIntelService {
   static const int _maxEntries = 80;
   static const Duration _timeout = Duration(seconds: 50);
   static final WriteQueue _queue = WriteQueue();
-      // -------------------------------------------------------------- cache io
+
+  // -------------------------------------------------------------- cache io
   static Future<Map<String, dynamic>> _readCache() async {
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -935,8 +935,7 @@ class InsightEngine {
         watching.add('$title ($ft so far, needs 4 with the flag and 4 without)');
       }
     }
-
-    tally(
+   tally(
       title: 'Goal markets with a starting forward out',
       action: 'Treat Over and GG tips as high-variance when a starting '
           'forward is missing: cut their confidence by about {pts} points or skip them.',
@@ -984,6 +983,7 @@ class InsightEngine {
     return items;
   }
 }
+
 //=========================================================================
 // 4. The unified Match Insights screen
 //=========================================================================
@@ -1118,6 +1118,7 @@ class MatchInsightsHub extends StatefulWidget {
 
 class _MatchInsightsHubState extends State<MatchInsightsHub> {
   late final _Subject _s;
+  late final Future<SourceLinks?> _links;
   LogEntry? _entry;
   List<LogEntry> _all = [];
   Map<String, MatchIntel> _pre = {};
@@ -1132,6 +1133,7 @@ class _MatchInsightsHubState extends State<MatchInsightsHub> {
   void initState() {
     super.initState();
     _s = _Subject.from(widget.fixture, widget.entry);
+    _links = loadSourceLinks(_s.fixture?.competitionCode ?? '');
     _entry = widget.entry;
     _init();
   }
@@ -1514,7 +1516,7 @@ class _MatchInsightsHubState extends State<MatchInsightsHub> {
       ),
     );
   }
-Widget _scoutCard() {
+  Widget _scoutCard() {
     final intel = _intel;
     final sc = intel?.scout;
     Widget body;
@@ -1593,7 +1595,11 @@ Widget _scoutCard() {
         ],
       );
     }
-    return _card(title: 'Scout report', badge: badge, child: body);
+    return _card(
+      title: 'Scout report',
+      badge: badge,
+      child: _withLink(body, 'scout'),
+    );
   }
 
   Widget _cell(String text, {bool bold = false, bool muted = false}) {
@@ -1685,7 +1691,7 @@ Widget _scoutCard() {
     return _card(
       title: 'Confirmed lineups',
       badge: _badge(badgeText, badgeColor),
-      child: body,
+      child: _withLink(body, 'lineups'),
     );
   }
 
@@ -1762,7 +1768,11 @@ Widget _scoutCard() {
       );
     }
 
-    return _card(title: 'Injuries & suspensions', badge: badge, child: body);
+    return _card(
+      title: 'Injuries & suspensions',
+      badge: badge,
+      child: _withLink(body, 'injuries'),
+    );
   }
 
   Widget _injuryTeam(String team, List<InjuryItem> list) {
@@ -1814,7 +1824,6 @@ Widget _scoutCard() {
       ],
     );
   }
-
   Widget _briefingsCard() {
     final intel = _intel;
     final b = intel?.briefings;
@@ -1865,7 +1874,11 @@ Widget _scoutCard() {
         ],
       );
     }
-    return _card(title: 'Manager briefings', badge: badge, child: body);
+    return _card(
+      title: 'Manager briefings',
+      badge: badge,
+      child: _withLink(body, 'briefings'),
+    );
   }
 
   Widget _logisticsCard() {
@@ -1916,11 +1929,12 @@ Widget _scoutCard() {
     }
     return _card(title: 'Travel & schedule', child: body);
   }
+
   // ------------------------------------------------------------ sources
   Widget _sourcesCard() {
     final String code = _s.fixture?.competitionCode ?? '';
     return FutureBuilder<SourceLinks?>(
-      future: loadSourceLinks(code),
+      future: _links,
       builder: (context, snap) {
         final SourceLinks? links = snap.data;
         final List<Widget> rows = [];
@@ -1983,6 +1997,28 @@ Widget _scoutCard() {
         }
         return _linkTile(context, 'Team news: $team', teamNewsUrl(links, team));
       },
+    );
+  }
+
+  /// A section's own link, shown inside its card once a URL is set.
+  Widget _sectionLink(String key) {
+    return FutureBuilder<SourceLinks?>(
+      future: _links,
+      builder: (context, snap) {
+        final SectionLink? link = snap.data?.section(key);
+        if (link == null) return const SizedBox.shrink();
+        return Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: _linkTile(context, link.name, link.url),
+        );
+      },
+    );
+  }
+
+  Widget _withLink(Widget body, String key) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [body, _sectionLink(key)],
     );
   }
 
@@ -2140,7 +2176,6 @@ Widget _scoutCard() {
       ),
     );
   }
-
   // ------------------------------------------------------------ post-match
   Widget _recapCard() {
     if (!_s.finished) {
@@ -2329,3 +2364,4 @@ Widget _scoutCard() {
   }
 }
 
+    
