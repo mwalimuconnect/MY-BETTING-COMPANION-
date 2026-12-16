@@ -10,7 +10,10 @@ import 'app_settings.dart';
 import 'fixture_model.dart';
 import 'pick_evaluator.dart';
 import 'prediction_log.dart';
+import 'tab_bridge.dart';
 import 'suggested_slip_store.dart' show SuggestedSlipStore, WriteQueue;
+import 'slip_access_manager.dart';
+import 'slip_subscription_sheet.dart';
 
 //=========================================================================
 // match_intel.dart
@@ -38,6 +41,12 @@ Map<String, dynamic> _m(dynamic v) =>
 //=========================================================================
 // 1. Models
 //=========================================================================
+/// Closes the insights screen and opens the Standings tab.
+void _openStandings(BuildContext context) {
+  Navigator.of(context).popUntil((route) => route.isFirst);
+  requestedHomeTab.value = kStandingsTab;
+}
+
 class IntelPlayer {
   final String name;
   final int? number;
@@ -411,7 +420,6 @@ class IntelFlags {
     );
   }
 }
-
 //=========================================================================
 // 2. MatchIntelService: fetch from the server and keep a local cache
 //=========================================================================
@@ -570,6 +578,7 @@ class MatchIntelService {
     return out;
   }
 }
+
 //=========================================================================
 // 3. InsightEngine: recap and self-improvement plan (no outside data needed)
 //=========================================================================
@@ -974,7 +983,6 @@ class InsightEngine {
     return items;
   }
 }
-
 //=========================================================================
 // 4. The unified Match Insights screen
 //=========================================================================
@@ -997,6 +1005,40 @@ Future<void> showMatchInsightsHub(
       ),
     ),
   );
+}
+
+/// Opens the hub only for people with access (admins, the free waiver, or an
+/// active subscription). Everyone else is shown the pay sheet, and the hub
+/// opens after they pay. Use this everywhere the hub can be reached.
+Future<void> openMatchInsightsGated(
+  BuildContext context, {
+  FixtureModel? fixture,
+  LogEntry? entry,
+  VoidCallback? onOpenClassic,
+}) async {
+  final SlipAccessStatus status = await SlipAccessManager.checkAccess();
+  if (!context.mounted) return;
+  if (status.hasAccess || status.isAdmin) {
+    showMatchInsightsHub(
+      context,
+      fixture: fixture,
+      entry: entry,
+      onOpenClassic: onOpenClassic,
+    );
+    return;
+  }
+  showSlipSubscriptionSheet(context, () async {
+    final SlipAccessStatus updated = await SlipAccessManager.checkAccess();
+    if (!context.mounted) return;
+    if (updated.hasAccess || updated.isAdmin) {
+      showMatchInsightsHub(
+        context,
+        fixture: fixture,
+        entry: entry,
+        onOpenClassic: onOpenClassic,
+      );
+    }
+  });
 }
 
 class _Subject {
@@ -1150,7 +1192,8 @@ class _MatchInsightsHubState extends State<MatchInsightsHub> {
       });
     }
   }
-    // --------------------------------------------------------------- helpers
+
+  // --------------------------------------------------------------- helpers
   String _stamp(DateTime? dt) {
     if (dt == null) return '';
     final d = dt.toLocal();
@@ -1439,6 +1482,38 @@ class _MatchInsightsHubState extends State<MatchInsightsHub> {
     );
   }
 
+  /// Shows the server's own reason when intel could not be fetched, so the
+  /// cause (for example a suspended data-provider account) is visible here.
+  Widget _providerBanner() {
+    final intel = _intel;
+    if (intel == null || intel.status == 'ok') return const SizedBox.shrink();
+    final String msg =
+        intel.message.isNotEmpty ? intel.message : (_result?.error ?? '');
+    if (msg.isEmpty) return const SizedBox.shrink();
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: Colors.red.withOpacity(0.12),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: Colors.red.shade400),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(Icons.error_outline, size: 18, color: Colors.red.shade400),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              'Intel server: $msg',
+              style: const TextStyle(fontSize: 12, height: 1.35),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _scoutCard() {
     final intel = _intel;
     final sc = intel?.scout;
@@ -1534,7 +1609,6 @@ class _MatchInsightsHubState extends State<MatchInsightsHub> {
       ),
     );
   }
-
   Widget _lineupsCard() {
     final intel = _intel;
     final lu = intel?.lineups;
@@ -1650,7 +1724,8 @@ class _MatchInsightsHubState extends State<MatchInsightsHub> {
       ],
     );
   }
- Widget _injuriesCard() {
+
+  Widget _injuriesCard() {
     final intel = _intel;
     final inj = intel?.injuries;
 
@@ -1917,11 +1992,14 @@ class _MatchInsightsHubState extends State<MatchInsightsHub> {
             _kv('${_s.home} form', f.homeForm.join(' ')),
           if (f != null && f.awayForm.isNotEmpty)
             _kv('${_s.away} form', f.awayForm.join(' ')),
-          _kv(
-            'Table',
-            (hp != null || ap != null)
-                ? '${_s.home} ${hp != null ? _ordinal(hp) : 'n/a'} | ${_s.away} ${ap != null ? _ordinal(ap) : 'n/a'}'
-                : 'Standings not loaded',
+          InkWell(
+            onTap: () => _openStandings(context),
+            child: _kv(
+              'Table',
+              (hp != null || ap != null)
+                  ? '${_s.home} ${hp != null ? _ordinal(hp) : 'n/a'} | ${_s.away} ${ap != null ? _ordinal(ap) : 'n/a'}'
+                  : 'Standings not loaded',
+            ),
           ),
           if (saved && f != null && !_s.finished && f.topTip.isNotEmpty &&
               f.topTip != tip)
@@ -1943,8 +2021,7 @@ class _MatchInsightsHubState extends State<MatchInsightsHub> {
         ],
       ),
     );
-  }
-
+  }  
   // ------------------------------------------------------------ post-match
   Widget _recapCard() {
     if (!_s.finished) {
@@ -2087,6 +2164,7 @@ class _MatchInsightsHubState extends State<MatchInsightsHub> {
         padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
         children: [
           _headerCard(),
+          _providerBanner(),
           _sectionTitle('PRE-MATCH INTEL', stamp: _intel?.generatedAt),
           _scoutCard(),
           _lineupsCard(),
