@@ -361,16 +361,37 @@ class _AccessGateState extends State<AccessGate> with WidgetsBindingObserver {
   // ------------------------------------------------------------ views
   Widget _frame(List<Widget> children) {
     return Scaffold(
-      body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: children,
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          // The app icon, drawn faintly behind the content.
+          Center(
+            child: Opacity(
+              opacity: 0.06,
+              child: Image.asset(
+                'assets/app_icon.png',
+                width: 280,
+                height: 280,
+                errorBuilder: (_, __, ___) => const Icon(
+                  Icons.account_balance_wallet,
+                  size: 280,
+                  color: _teal,
+                ),
+              ),
             ),
           ),
-        ),
+          SafeArea(
+            child: Center(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: children,
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -555,3 +576,4 @@ class _AccessGateState extends State<AccessGate> with WidgetsBindingObserver {
     return widget.child;
   }
 }
+
