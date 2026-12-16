@@ -10,6 +10,7 @@ import 'app_settings.dart';
 import 'fixture_model.dart';
 import 'pick_evaluator.dart';
 import 'prediction_log.dart';
+import 'sources.dart';
 import 'tab_bridge.dart';
 import 'suggested_slip_store.dart' show SuggestedSlipStore, WriteQueue;
 import 'slip_access_manager.dart';
@@ -1433,7 +1434,6 @@ class _MatchInsightsHubState extends State<MatchInsightsHub> {
       ),
     );
   }
-
   // ----------------------------------------------------------- pre-match
   MatchIntel? get _intel => _result?.intel;
 
@@ -1609,6 +1609,7 @@ class _MatchInsightsHubState extends State<MatchInsightsHub> {
       ),
     );
   }
+
   Widget _lineupsCard() {
     final intel = _intel;
     final lu = intel?.lineups;
@@ -1916,6 +1917,80 @@ class _MatchInsightsHubState extends State<MatchInsightsHub> {
     return _card(title: 'Travel & schedule', child: body);
   }
 
+  // ------------------------------------------------------------ sources
+  Widget _sourcesCard() {
+    final String code = _s.fixture?.competitionCode ?? '';
+    return FutureBuilder<SourceLinks?>(
+      future: loadSourceLinks(code),
+      builder: (context, snap) {
+        final SourceLinks? links = snap.data;
+        final List<Widget> rows = [];
+
+        if (snap.connectionState == ConnectionState.waiting) {
+          rows.add(Text(
+            'Loading links...',
+            style: TextStyle(fontSize: 13, color: mutedText(context)),
+          ));
+        } else if (links == null) {
+          rows.add(Text(
+            'No links for this competition yet.',
+            style: TextStyle(fontSize: 13, color: mutedText(context)),
+          ));
+        } else {
+          if (links.tableUrl != null) {
+            rows.add(_linkTile(
+              context,
+              '${links.leagueName ?? 'League'} table',
+              links.tableUrl!,
+            ));
+          }
+          rows.add(_linkTile(
+            context,
+            'Team news: ${_s.home}',
+            teamNewsUrl(links, _s.home),
+          ));
+          rows.add(_linkTile(
+            context,
+            'Team news: ${_s.away}',
+            teamNewsUrl(links, _s.away),
+          ));
+        }
+
+        return _card(
+          title: 'Sources',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: rows,
+          ),
+        );
+      },
+    );
+  }
+  Widget _linkTile(BuildContext context, String label, String url) {
+    return InkWell(
+      onTap: () => openSourceLink(context, url),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Row(
+          children: [
+            const Icon(Icons.open_in_new, size: 16, color: Colors.blue),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                label,
+                style: const TextStyle(
+                  fontSize: 13,
+                  color: Colors.blue,
+                  decoration: TextDecoration.underline,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   // ------------------------------------------------------------ prediction
   Widget _predictionCard() {
     final e = _entry;
@@ -1994,11 +2069,34 @@ class _MatchInsightsHubState extends State<MatchInsightsHub> {
             _kv('${_s.away} form', f.awayForm.join(' ')),
           InkWell(
             onTap: () => _openStandings(context),
-            child: _kv(
-              'Table',
-              (hp != null || ap != null)
-                  ? '${_s.home} ${hp != null ? _ordinal(hp) : 'n/a'} | ${_s.away} ${ap != null ? _ordinal(ap) : 'n/a'}'
-                  : 'Standings not loaded',
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 2),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    'Table',
+                    style: TextStyle(fontSize: 12, color: mutedText(context)),
+                  ),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        (hp != null || ap != null)
+                            ? '${_s.home} ${hp != null ? _ordinal(hp) : 'n/a'} | ${_s.away} ${ap != null ? _ordinal(ap) : 'n/a'}'
+                            : 'Check table',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.blue,
+                          decoration: TextDecoration.underline,
+                        ),
+                      ),
+                      const Icon(Icons.chevron_right, size: 16, color: Colors.blue),
+                    ],
+                  ),
+                ],
+              ),
             ),
           ),
           if (saved && f != null && !_s.finished && f.topTip.isNotEmpty &&
@@ -2021,7 +2119,8 @@ class _MatchInsightsHubState extends State<MatchInsightsHub> {
         ],
       ),
     );
-  }  
+  }
+
   // ------------------------------------------------------------ post-match
   Widget _recapCard() {
     if (!_s.finished) {
@@ -2170,6 +2269,7 @@ class _MatchInsightsHubState extends State<MatchInsightsHub> {
           _lineupsCard(),
           _injuriesCard(),
           _briefingsCard(),
+          _sourcesCard(),
           _logisticsCard(),
           _sectionTitle('PREDICTION BREAKDOWN'),
           _predictionCard(),
