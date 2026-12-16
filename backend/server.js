@@ -173,8 +173,7 @@ function formatEatDate(isoDate) {
 function isProlificTeam(teamName) {
   const name = teamName.toLowerCase();
   return PROLIFIC_TEAMS.some((t) => name.includes(t.toLowerCase()));
-}
-
+  }
 // ---------- Prediction model (for 12 core competitions) ----------
 let ratings = {};
 let ratingsBuiltAt = 0;
@@ -331,6 +330,7 @@ for (let i = 0; i <= MAX_GOALS; i++) {
       away: x.away,
       score: `${x.hg}-${x.ag}`,
     }));
+
   return {
     homeWinProb,
     drawProb,
@@ -498,7 +498,6 @@ app.get('/api/fixtures', async (req, res) => {
     return res.status(500).json({ error: 'Failed to load fixtures' });
   }
 });
-
 // ---------- Extra Global Leagues via API-Football ----------
 let extraFixturesCache = { data: [], fetchedAt: 0 };
 let extraLastFailAt = 0;
@@ -594,6 +593,7 @@ async function fetchExtraLeagueFixtures() {
       console.error(`API-Football fixtures ${dateStr} failed:`, status || '', err.message);
     }
   }
+
   if (okDates === 0) {
     extraLastFailAt = now;
     return extraFixturesCache.data;
@@ -724,7 +724,6 @@ function pickFixtures(allMatches) {
     ...finished.map((m) => formatFixture(m, true)),
   ];
 }
-
 // ---------- Standings and top scorers (Hybrid Router) ----------
 const tableCache = {};
 
@@ -930,12 +929,11 @@ app.get('/api/scorers/:code', async (req, res) => {
         })),
       })
     );
-    turn res.json(data);
+    return res.json(data);
   } catch (err) {
     return sendTableError(res, `Scorers ${code}`, err);
   }
 });
-
 app.get('/api/odds/:sport', async (req, res) => {
   const sport = req.params.sport || 'soccer_epl';
   if (!ODDS_API_KEY) {
@@ -1054,12 +1052,22 @@ const LINK_SOURCES = {
 };
 const TEAM_NEWS_SEARCH = 'https://www.bbc.co.uk/search?q=';
 
+// Third-party hubs shown as links in the Sources card. Fill in each url.
+// Links only: the app opens these sites and does not copy their data.
+const SECTION_LINKS = {
+  scout: { name: 'The Prism (scout report)', url: '' },
+  lineups: { name: 'Sportsgambler lineups', url: '' },
+  injuries: { name: 'Sportsgambler injuries', url: '' },
+  briefings: { name: 'Manager briefings', url: '' },
+};
+
 // GET /api/links?code=PL -> league table link and the team-news search base.
 app.get('/api/links', (req, res) => {
   const code = String(req.query.code || '').toUpperCase();
   res.json({
     league: LINK_SOURCES[code] || null,
     teamSearch: TEAM_NEWS_SEARCH,
+    sections: SECTION_LINKS,
   });
 });
 
@@ -1107,7 +1115,6 @@ app.get('/api/club-site', async (req, res) => {
     res.status(502).json({ error: 'Could not load club sites' });
   }
 });
-
 app.get('/api/team-insights', async (req, res) => {
   const teamName = req.query.team;
   if (!teamName) {
@@ -1222,7 +1229,6 @@ function accessPayload(user) {
     name: user.name || '',
   };
 }
-
 // ---------------------------------------------------------------------------
 // POST /api/access/check  { phone, name? }
 // Access status only (used by SlipAccessManager). Creates the account with
@@ -1261,7 +1267,7 @@ app.post('/api/access/login', async (req, res) => {
     const pin = String(req.body.pin || '').trim();
     if (!phone || !/^\d{4}$/.test(pin)) {
       return res.status(400).json({ error: 'Phone number and a 4-digit PIN are required' });
-      }
+    }
 
     const isAdminPhone = ADMIN_PHONES.includes(phone);
     let user = await UserAccess.findOne({ phone });
@@ -1491,4 +1497,4 @@ app.get('/api/app-download', async (req, res) => {
 
 app.listen(PORT, '0.0.0.0', () => {
   console.log(`Server active on port ${PORT}`);
-});        
+});
