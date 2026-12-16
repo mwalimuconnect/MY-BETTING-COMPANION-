@@ -586,8 +586,9 @@ async function fetchExtraLeagueFixtures() {
             },
           },
         });
-  }
-  console.log(`API-Football ${dateStr}: ${list.length} total fixtures, ${matched} in your leagues`);
+      }
+
+      console.log(`API-Football ${dateStr}: ${list.length} total fixtures, ${matched} in your leagues`);
     } catch (err) {
       const status = err.response && err.response.status;
       console.error(`API-Football fixtures ${dateStr} failed:`, status || '', err.message);
@@ -598,7 +599,6 @@ async function fetchExtraLeagueFixtures() {
     extraLastFailAt = now;
     return extraFixturesCache.data;
   }
-
   extraLastFailAt = 0;
   extraFixturesCache = { data: results, fetchedAt: now };
   console.log(`API-Football: ${results.length} fixtures fetched across ${Object.keys(EXTRA_LEAGUES).length} global leagues`);
@@ -876,6 +876,7 @@ app.get('/api/standings/:code', async (req, res) => {
     return sendTableError(res, `Standings ${code}`, err);
   }
 });
+
 app.get('/api/scorers/:code', async (req, res) => {
   const code = String(req.params.code || '').toUpperCase();
   if (!ALL_COMPETITIONS.includes(code)) return res.status(400).json({ error: 'Unknown competition' });
@@ -934,7 +935,6 @@ app.get('/api/scorers/:code', async (req, res) => {
     return sendTableError(res, `Scorers ${code}`, err);
   }
 });
-
 app.get('/api/odds/:sport', async (req, res) => {
   const sport = req.params.sport || 'soccer_epl';
   if (!ODDS_API_KEY) {
@@ -1060,6 +1060,51 @@ app.get('/api/links', (req, res) => {
     league: LINK_SOURCES[code] || null,
     teamSearch: TEAM_NEWS_SEARCH,
   });
+});
+
+// Official club websites, read from football-data's team list for each
+// competition. Cached for a day so the API limit is not used up.
+const CLUB_SITE_CACHE_MS = 24 * 60 * 60 * 1000;
+const clubSiteCache = {}; // competition code -> { at, teams }
+
+async function clubSitesFor(code) {
+  const hit = clubSiteCache[code];
+  if (hit && Date.now() - hit.at < CLUB_SITE_CACHE_MS) return hit.teams;
+  if (!FOOTBALL_DATA_TOKEN) return [];
+
+  const res = await axios.get(
+    `https://api.football-data.org/v4/competitions/${code}/teams`,
+    { headers: { 'X-Auth-Token': FOOTBALL_DATA_TOKEN }, timeout: 20000 }
+  );
+  const teams = (res.data.teams || []).map((t) => ({
+    name: t.name,
+    website: t.website || null,
+    keys: [t.name, t.shortName, t.tla].filter(Boolean).map(teamKey),
+  }));
+  clubSiteCache[code] = { at: Date.now(), teams };
+  return teams;
+}
+
+// GET /api/club-site?name=Arsenal&code=PL -> the club's official website.
+app.get('/api/club-site', async (req, res) => {
+  try {
+    const code = String(req.query.code || '').toUpperCase();
+    const wanted = teamKey(String(req.query.name || ''));
+    if (!code || !wanted) {
+      return res.status(400).json({ error: 'name and code are required' });
+    }
+    const teams = await clubSitesFor(code);
+    const found = teams.find((t) =>
+      t.keys.some((k) => k && (k === wanted || k.includes(wanted) || wanted.includes(k)))
+    );
+    if (!found || !found.website) {
+      return res.status(404).json({ error: 'No official site found for that club' });
+    }
+    res.json({ name: found.name, website: found.website });
+  } catch (err) {
+    console.error('Club site error:', err.message);
+    res.status(502).json({ error: 'Could not load club sites' });
+  }
 });
 
 app.get('/api/team-insights', async (req, res) => {
@@ -1457,5 +1502,4 @@ app.get('/api/app-download', async (req, res) => {
 
 app.listen(PORT, '0.0.0.0', () => {
   console.log(`Server active on port ${PORT}`);
-});
-               
+});         
