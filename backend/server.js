@@ -244,8 +244,8 @@ function buildRatings(matches) {
       hg: gh,
       ag: ga,
     });
-}
-for (const t of Object.values(teams)) t.recent = t.recent.slice(-5);
+  }
+  for (const t of Object.values(teams)) t.recent = t.recent.slice(-5);
 
   const n = finished.length;
   const avgHome = homeGoals / n;
@@ -498,6 +498,7 @@ app.get('/api/fixtures', async (req, res) => {
     return res.status(500).json({ error: 'Failed to load fixtures' });
   }
 });
+
 // ---------- Extra Global Leagues via API-Football ----------
 let extraFixturesCache = { data: [], fetchedAt: 0 };
 let extraLastFailAt = 0;
@@ -585,9 +586,8 @@ async function fetchExtraLeagueFixtures() {
             },
           },
         });
-      }
-
-      console.log(`API-Football ${dateStr}: ${list.length} total fixtures, ${matched} in your leagues`);
+  }
+  console.log(`API-Football ${dateStr}: ${list.length} total fixtures, ${matched} in your leagues`);
     } catch (err) {
       const status = err.response && err.response.status;
       console.error(`API-Football fixtures ${dateStr} failed:`, status || '', err.message);
@@ -801,8 +801,9 @@ function sendTableError(res, label, err) {
   if (status === 429) return res.status(503).json({ error: 'Rate limited, try again in a minute' });
   if (status === 403) return res.status(403).json({ error: 'Not available on current API plan' });
   return res.status(502).json({ error: 'Could not load data' });
-      }
-      app.get('/api/standings/:code', async (req, res) => {
+}
+
+app.get('/api/standings/:code', async (req, res) => {
   const code = String(req.params.code || '').toUpperCase();
   if (!ALL_COMPETITIONS.includes(code)) return res.status(400).json({ error: 'Unknown competition' });
 
@@ -875,7 +876,6 @@ function sendTableError(res, label, err) {
     return sendTableError(res, `Standings ${code}`, err);
   }
 });
-
 app.get('/api/scorers/:code', async (req, res) => {
   const code = String(req.params.code || '').toUpperCase();
   if (!ALL_COMPETITIONS.includes(code)) return res.status(400).json({ error: 'Unknown competition' });
@@ -1002,13 +1002,30 @@ function teamRecentPayload(code, teamId) {
   };
 }
 
-// Finds a team id by the name the fixture displays.
+// Club words that don't identify a team ("Crystal Palace FC" -> "crystal palace").
+const CLUB_WORDS = new Set(['fc', 'afc', 'cf', 'sc', 'ac', 'cd', 'ca', 'club', 'the']);
+
+function teamKey(name) {
+  return String(name || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+    .split(' ')
+    .filter((w) => w && !CLUB_WORDS.has(w))
+    .join(' ');
+}
+
+// Finds a team id by the name the fixture displays. Matches on the cleaned
+// name, so "Crystal Palace FC" finds "Crystal Palace".
 function findTeamId(code, name) {
   const r = ratings[code];
-  if (!r || !name) return null;
-  const wanted = name.trim().toLowerCase();
+  const wanted = teamKey(name);
+  if (!r || !wanted) return null;
   for (const [id, shown] of Object.entries(r.names || {})) {
-    if (String(shown).trim().toLowerCase() === wanted) return id;
+    const have = teamKey(shown);
+    if (have && (have === wanted || have.includes(wanted) || wanted.includes(have))) {
+      return id;
+    }
   }
   return null;
 }
@@ -1026,6 +1043,23 @@ app.get('/api/team/recent', (req, res) => {
     if (payload) return res.json(payload);
   }
   res.status(404).json({ error: 'Team not found in the current ratings' });
+});
+
+// External links shown in the match hub. Edit here to change them without an
+// app release. Check each URL works before relying on it.
+const LINK_SOURCES = {
+  PL: { name: 'Premier League', table: 'https://www.premierleague.com/tables' },
+  ELC: { name: 'Championship', table: 'https://www.bbc.co.uk/sport/football/championship/table' },
+};
+const TEAM_NEWS_SEARCH = 'https://www.bbc.co.uk/search?q=';
+
+// GET /api/links?code=PL -> league table link and the team-news search base.
+app.get('/api/links', (req, res) => {
+  const code = String(req.query.code || '').toUpperCase();
+  res.json({
+    league: LINK_SOURCES[code] || null,
+    teamSearch: TEAM_NEWS_SEARCH,
+  });
 });
 
 app.get('/api/team-insights', async (req, res) => {
@@ -1169,7 +1203,7 @@ app.post('/api/access/check', async (req, res) => {
     return res.status(500).json({ error: 'Server error checking access' });
   }
 });
-    
+
 // ---------------------------------------------------------------------------
 // POST /api/access/login  { phone, pin }
 // New number: creates the account with the 7-day trial and sets the PIN.
@@ -1424,3 +1458,4 @@ app.get('/api/app-download', async (req, res) => {
 app.listen(PORT, '0.0.0.0', () => {
   console.log(`Server active on port ${PORT}`);
 });
+               
