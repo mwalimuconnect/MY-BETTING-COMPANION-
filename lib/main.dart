@@ -16,6 +16,7 @@ import 'fixtures_cache.dart';
 import 'app_update.dart';
 import 'h2h_section.dart';
 import 'team_sheet.dart';
+import 'tab_bridge.dart';
 import 'slip_subscription_sheet.dart';
 import 'pick_evaluator.dart';
 import 'slip_generator.dart';
@@ -92,6 +93,24 @@ final GlobalKey _bankrollKey = GlobalKey();
     // Asks the backend whether a newer build exists and shows the prompt if so.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) AppUpdate.promptIfNeeded(context);
+    });
+    requestedHomeTab.addListener(_onTabRequest);
+  }
+
+  @override
+  void dispose() {
+    requestedHomeTab.removeListener(_onTabRequest);
+    super.dispose();
+  }
+
+  /// Switches tabs when another screen asks, such as the Table row.
+  void _onTabRequest() {
+    final int? i = requestedHomeTab.value;
+    if (i == null || !mounted) return;
+    requestedHomeTab.value = null;
+    setState(() {
+      _currentIndex = i;
+      _visited.add(i);
     });
   }
 
@@ -445,7 +464,6 @@ class _FixturesTabState extends State<FixturesTab> {
         } catch (e) {
           debugPrint('Failed to attach live odds: $e');
         }
-
         await _safely(() => PredictionLog.update(fixtures));
         await _safely(() => SlipStore.settle(fixtures));
         await SuggestedSlipStore.refresh(fixtures);
@@ -1111,6 +1129,7 @@ class _FixturesTabState extends State<FixturesTab> {
           ),    
         );
        }
+
   // ---- one league flap ----------------------------------------------------
 
   Widget _buildLeagueTile(String league, List<FixtureModel> matches) {
@@ -1586,7 +1605,7 @@ if (suggested != null) {
     if (tipLower.contains('btts') || tipLower.contains('gg')) {
       return h > 0 && a > 0;
     }
-    if (tipLower.contains('(1x)') || tipLower.contains('$home or draw')) {
+     if (tipLower.contains('(1x)') || tipLower.contains('$home or draw')) {
       return h >= a;
     }
     if (tipLower.contains('(x2)') || tipLower.contains('$away or draw')) {
@@ -1657,6 +1676,7 @@ if (suggested != null) {
       ),
     );
   }
+
   Widget _archiveSuggestedCard(
     BuildContext context,
     SuggestedSlip slip,
@@ -2043,7 +2063,8 @@ if (suggested != null) {
       ),
     );
   }
-  Widget _buildLockedExtraCard(BuildContext context, String name) {
+
+ Widget _buildLockedExtraCard(BuildContext context, String name) {
     return Card(
       color: ticketCardBg(context),
       margin: const EdgeInsets.fromLTRB(12, 4, 12, 12),
@@ -2085,9 +2106,8 @@ if (suggested != null) {
         ),
       ),
     );
-  }
-
-  Widget _buildExtraSlipSection(
+ }
+Widget _buildExtraSlipSection(
     BuildContext context, {
     required String heading,
     required String lockedName,
