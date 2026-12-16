@@ -364,18 +364,19 @@ class _AccessGateState extends State<AccessGate> with WidgetsBindingObserver {
       body: Stack(
         fit: StackFit.expand,
         children: [
-          // The app icon, drawn faintly behind the content.
-          Center(
+          // The app icon, covering the whole screen behind the content.
+          Positioned.fill(
             child: Opacity(
-              opacity: 0.06,
+              opacity: 0.12,
               child: Image.asset(
                 'assets/app_icon.png',
-                width: 280,
-                height: 280,
-                errorBuilder: (_, __, ___) => const Icon(
-                  Icons.account_balance_wallet,
-                  size: 280,
-                  color: _teal,
+                fit: BoxFit.cover,
+                errorBuilder: (_, __, ___) => const Center(
+                  child: Icon(
+                    Icons.account_balance_wallet,
+                    size: 320,
+                    color: _teal,
+                  ),
                 ),
               ),
             ),
@@ -576,4 +577,3 @@ class _AccessGateState extends State<AccessGate> with WidgetsBindingObserver {
     return widget.child;
   }
 }
-
