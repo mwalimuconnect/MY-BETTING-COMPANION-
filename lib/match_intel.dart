@@ -421,6 +421,7 @@ class IntelFlags {
     );
   }
 }
+
 //=========================================================================
 // 2. MatchIntelService: fetch from the server and keep a local cache
 //=========================================================================
@@ -443,8 +444,7 @@ class MatchIntelService {
   static const int _maxEntries = 80;
   static const Duration _timeout = Duration(seconds: 50);
   static final WriteQueue _queue = WriteQueue();
-
-  // -------------------------------------------------------------- cache io
+      // -------------------------------------------------------------- cache io
   static Future<Map<String, dynamic>> _readCache() async {
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -1434,6 +1434,7 @@ class _MatchInsightsHubState extends State<MatchInsightsHub> {
       ),
     );
   }
+
   // ----------------------------------------------------------- pre-match
   MatchIntel? get _intel => _result?.intel;
 
@@ -1513,8 +1514,7 @@ class _MatchInsightsHubState extends State<MatchInsightsHub> {
       ),
     );
   }
-
-  Widget _scoutCard() {
+Widget _scoutCard() {
     final intel = _intel;
     final sc = intel?.scout;
     Widget body;
@@ -1916,7 +1916,6 @@ class _MatchInsightsHubState extends State<MatchInsightsHub> {
     }
     return _card(title: 'Travel & schedule', child: body);
   }
-
   // ------------------------------------------------------------ sources
   Widget _sourcesCard() {
     final String code = _s.fixture?.competitionCode ?? '';
@@ -1944,16 +1943,8 @@ class _MatchInsightsHubState extends State<MatchInsightsHub> {
               links.tableUrl!,
             ));
           }
-          rows.add(_linkTile(
-            context,
-            'Team news: ${_s.home}',
-            teamNewsUrl(links, _s.home),
-          ));
-          rows.add(_linkTile(
-            context,
-            'Team news: ${_s.away}',
-            teamNewsUrl(links, _s.away),
-          ));
+          rows.add(_clubTile(context, _s.home, code, links));
+          rows.add(_clubTile(context, _s.away, code, links));
         }
 
         return _card(
@@ -1966,6 +1957,35 @@ class _MatchInsightsHubState extends State<MatchInsightsHub> {
       },
     );
   }
+
+  /// A club's official site when one is found, otherwise a team-news search.
+  Widget _clubTile(
+    BuildContext context,
+    String team,
+    String code,
+    SourceLinks links,
+  ) {
+    return FutureBuilder<String?>(
+      future: loadClubSite(team, code),
+      builder: (context, snap) {
+        if (snap.connectionState == ConnectionState.waiting) {
+          return Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Text(
+              'Checking $team site...',
+              style: TextStyle(fontSize: 13, color: mutedText(context)),
+            ),
+          );
+        }
+        final String? site = snap.data;
+        if (site != null) {
+          return _linkTile(context, '$team official site', site);
+        }
+        return _linkTile(context, 'Team news: $team', teamNewsUrl(links, team));
+      },
+    );
+  }
+
   Widget _linkTile(BuildContext context, String label, String url) {
     return InkWell(
       onTap: () => openSourceLink(context, url),
@@ -2308,3 +2328,4 @@ class _MatchInsightsHubState extends State<MatchInsightsHub> {
     );
   }
 }
+
