@@ -44,6 +44,22 @@ Future<SourceLinks?> loadSourceLinks(String competitionCode) async {
   }
 }
 
+/// The club's official website, or null if none was found.
+Future<String?> loadClubSite(String team, String competitionCode) async {
+  try {
+    final Uri uri = Uri.parse('$kApiBase/api/club-site').replace(
+      queryParameters: {'name': team, 'code': competitionCode},
+    );
+    final res = await http.get(uri).timeout(const Duration(seconds: 15));
+    if (res.statusCode != 200) return null;
+    final decoded = jsonDecode(res.body);
+    final website = decoded is Map<String, dynamic> ? decoded['website'] : null;
+    return website is String && website.isNotEmpty ? website : null;
+  } catch (_) {
+    return null;
+  }
+}
+
 /// A news search for one team, with the team name URL-encoded.
 String teamNewsUrl(SourceLinks links, String team) =>
     '${links.teamSearch}${Uri.encodeQueryComponent('$team team news injuries')}';
@@ -65,4 +81,3 @@ Future<void> openSourceLink(BuildContext context, String url) async {
     );
   }
 }
-
