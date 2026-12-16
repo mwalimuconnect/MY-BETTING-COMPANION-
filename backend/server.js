@@ -245,6 +245,7 @@ function buildRatings(matches) {
       ag: ga,
     });
   }
+
   for (const t of Object.values(teams)) t.recent = t.recent.slice(-5);
 
   const n = finished.length;
@@ -330,7 +331,6 @@ for (let i = 0; i <= MAX_GOALS; i++) {
       away: x.away,
       score: `${x.hg}-${x.ag}`,
     }));
-
   return {
     homeWinProb,
     drawProb,
@@ -594,11 +594,11 @@ async function fetchExtraLeagueFixtures() {
       console.error(`API-Football fixtures ${dateStr} failed:`, status || '', err.message);
     }
   }
-
   if (okDates === 0) {
     extraLastFailAt = now;
     return extraFixturesCache.data;
   }
+
   extraLastFailAt = 0;
   extraFixturesCache = { data: results, fetchedAt: now };
   console.log(`API-Football: ${results.length} fixtures fetched across ${Object.keys(EXTRA_LEAGUES).length} global leagues`);
@@ -930,11 +930,12 @@ app.get('/api/scorers/:code', async (req, res) => {
         })),
       })
     );
-    return res.json(data);
+    turn res.json(data);
   } catch (err) {
     return sendTableError(res, `Scorers ${code}`, err);
   }
 });
+
 app.get('/api/odds/:sport', async (req, res) => {
   const sport = req.params.sport || 'soccer_epl';
   if (!ODDS_API_KEY) {
@@ -1260,7 +1261,7 @@ app.post('/api/access/login', async (req, res) => {
     const pin = String(req.body.pin || '').trim();
     if (!phone || !/^\d{4}$/.test(pin)) {
       return res.status(400).json({ error: 'Phone number and a 4-digit PIN are required' });
-    }
+      }
 
     const isAdminPhone = ADMIN_PHONES.includes(phone);
     let user = await UserAccess.findOne({ phone });
@@ -1479,27 +1480,15 @@ app.get('/api/app-download', async (req, res) => {
     if (!latest.githubApkUrl) {
       return res.status(404).json({ error: 'No APK published yet' });
     }
-    const upstream = await axios.get(latest.githubApkUrl, {
-      responseType: 'stream',
-      timeout: 60000,
-      maxRedirects: 5,
-    });
-    res.setHeader('Content-Type', 'application/vnd.android.package-archive');
-    res.setHeader(
-      'Content-Disposition',
-      `attachment; filename="my-betting-companion-${latest.latestVersionName}.apk"`
-    );
-    if (upstream.headers['content-length']) {
-      res.setHeader('Content-Length', upstream.headers['content-length']);
-    }
-    upstream.data.on('error', () => res.destroy());
-    upstream.data.pipe(res);
+    // Send the phone straight to the GitHub release file. Streaming through
+    // Render could cut the download short and leave an invalid APK.
+    res.redirect(302, latest.githubApkUrl);
   } catch (err) {
     console.error('App download error:', err.message);
-    if (!res.headersSent) res.status(502).json({ error: 'Could not fetch the update' });
+    res.status(502).json({ error: 'Could not fetch the update' });
   }
 });
 
 app.listen(PORT, '0.0.0.0', () => {
   console.log(`Server active on port ${PORT}`);
-});         
+});        
