@@ -7,24 +7,58 @@ import 'package:url_launcher/url_launcher.dart';
 import 'api_service.dart' show kApiBase;
 
 /// Links for one competition, as the server returns them.
+/// One named link, such as a scout report hub.
+class SectionLink {
+  final String key;
+  final String name;
+  final String url;
+
+  const SectionLink({required this.key, required this.name, required this.url});
+}
+
 class SourceLinks {
   final String? tableUrl;
   final String? leagueName;
   final String teamSearch;
+  final List<SectionLink> sections;
 
   const SourceLinks({
     required this.tableUrl,
     required this.leagueName,
     required this.teamSearch,
+    required this.sections,
   });
 
   factory SourceLinks.fromJson(Map<String, dynamic> j) {
     final league = j['league'] as Map<String, dynamic>?;
+    final rawSections = j['sections'] as Map<String, dynamic>? ?? {};
+    final sections = <SectionLink>[];
+    for (final entry in rawSections.entries) {
+      final value = entry.value;
+      if (value is! Map) continue;
+      final url = value['url']?.toString() ?? '';
+      if (url.isEmpty) continue; // only links that have been filled in
+      sections.add(SectionLink(
+        key: entry.key,
+        name: value['name']?.toString() ?? 'Source',
+        url: url,
+      ));
+    }
     return SourceLinks(
       tableUrl: league?['table']?.toString(),
       leagueName: league?['name']?.toString(),
       teamSearch: j['teamSearch']?.toString() ?? '',
+      sections: sections,
     );
+  }
+
+  /// The link for one section ("scout", "lineups", "injuries", "briefings"),
+  /// or null if it has no URL yet.
+  SectionLink? section(String key) {
+    for (final s in sections) {
+      if (s.key == key) return s;
+    }
+    return null;
   }
 }
 
