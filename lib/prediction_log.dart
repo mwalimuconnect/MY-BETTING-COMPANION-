@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'fixtures_cache.dart';
+import 'first_half_tracker.dart';
 import 'app_settings.dart';
 import 'fixture_model.dart';
 import 'match_intel.dart' show showMatchInsightsHub;
@@ -948,11 +949,11 @@ class PredictionLog {
     }
   }
 }
+
 //=========================================================================
 // PROLIFIC SCREEN (tab, history page and breakdown card)
 // Everything below is the UI; everything above is data and logic.
 //=========================================================================
-
 //=========================================================================
 // Shared helpers
 //=========================================================================
@@ -1229,6 +1230,7 @@ class _PredictionLogTabState extends State<PredictionLogTab> {
         return Column(
           children: [
             _buildHeader(parts.past),
+            const FirstHalfTrackerCard(),
             Expanded(child: body),
           ],
         );
