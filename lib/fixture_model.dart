@@ -99,6 +99,9 @@ class FixtureModel {
   final String under45Goals;
   final double? firstHalfGoalsProb;
   final double? secondHalfGoalsProb;
+  final double? firstHalfOver05Prob;
+  final double? firstHalfOver15Prob;
+  final double? firstHalfBttsProb;
   final double? homeCardsProb;
   final double? drawCardsProb;
   final double? awayCardsProb;
@@ -144,6 +147,9 @@ class FixtureModel {
     this.under45Goals = 'N/A',
     this.firstHalfGoalsProb,
     this.secondHalfGoalsProb,
+    this.firstHalfOver05Prob,
+    this.firstHalfOver15Prob,
+    this.firstHalfBttsProb,
     this.homeCardsProb,
     this.drawCardsProb,
     this.awayCardsProb,
@@ -411,6 +417,9 @@ class FixtureModel {
       under45Goals: j['under45Goals']?.toString() ?? 'N/A',
       firstHalfGoalsProb: _dOpt(j['firstHalfGoalsProb']),
       secondHalfGoalsProb: _dOpt(j['secondHalfGoalsProb']),
+      firstHalfOver05Prob: _dOpt(j['firstHalfOver05Prob']),
+      firstHalfOver15Prob: _dOpt(j['firstHalfOver15Prob']),
+      firstHalfBttsProb: _dOpt(j['firstHalfBttsProb']),
       homeCardsProb: _dOpt(j['homeCardsProb']),
       drawCardsProb: _dOpt(j['drawCardsProb']),
       awayCardsProb: _dOpt(j['awayCardsProb']),
