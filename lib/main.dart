@@ -464,6 +464,7 @@ class _FixturesTabState extends State<FixturesTab> {
         } catch (e) {
           debugPrint('Failed to attach live odds: $e');
         }
+
         await _safely(() => PredictionLog.update(fixtures));
         await _safely(() => SlipStore.settle(fixtures));
         await SuggestedSlipStore.refresh(fixtures);
@@ -479,7 +480,6 @@ class _FixturesTabState extends State<FixturesTab> {
       });
     });
   }
-
   Future<void> _safely(Future<void> Function() action) async {
     try {
       await action();
@@ -973,7 +973,7 @@ class _FixturesTabState extends State<FixturesTab> {
 
     final String label = fixture.formattedLocalTime;
     final String whenText = fixture.effectiveIsFinished
-        ? '${label.isNotEmpty ? '$label · ' : ''}FT ${fixture.actualScore}'
+        ? '${label.isNotEmpty ? '$label · ' : ''}FT ${fixture.actualScore}${fixture.halfTimeScore.isNotEmpty ? '  (HT ${fixture.halfTimeScore})' : ''}'
         : label;
 
     return Theme(
@@ -1041,7 +1041,7 @@ class _FixturesTabState extends State<FixturesTab> {
                 ),
               ],
             ),
-            const SizedBox(height: 4),
+      const SizedBox(height: 4),
             Row(
               children: [
                 Expanded(
@@ -1518,7 +1518,7 @@ if (suggested != null) {
       },
     );
   }
-/// Result of one leg: the stored result first (it survives after the match
+  /// Result of one leg: the stored result first (it survives after the match
   /// leaves the fixtures feed), otherwise worked out from the finished match.
   /// "  |  FT 2-1" for a finished leg, or "" while the match is still open.
   String _scoreSuffix(Map<String, dynamic> leg, List<FixtureModel> fixtures) {
@@ -1605,7 +1605,7 @@ if (suggested != null) {
     if (tipLower.contains('btts') || tipLower.contains('gg')) {
       return h > 0 && a > 0;
     }
-     if (tipLower.contains('(1x)') || tipLower.contains('$home or draw')) {
+    if (tipLower.contains('(1x)') || tipLower.contains('$home or draw')) {
       return h >= a;
     }
     if (tipLower.contains('(x2)') || tipLower.contains('$away or draw')) {
@@ -2106,8 +2106,9 @@ if (suggested != null) {
         ),
       ),
     );
- }
-Widget _buildExtraSlipSection(
+  }
+
+  Widget _buildExtraSlipSection(
     BuildContext context, {
     required String heading,
     required String lockedName,
