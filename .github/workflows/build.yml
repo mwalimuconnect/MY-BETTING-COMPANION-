@@ -251,6 +251,15 @@ jobs:
             --build-number=${{ github.run_number }} \
             --build-name=1.0.${{ github.run_number }}
 
+      - name: Verify APK signature and manifest
+        run: |
+          APK=build/app/outputs/flutter-apk/app-release.apk
+          BT=$(ls -d $ANDROID_HOME/build-tools/*/ | tail -1)
+          echo "---- Signature check (fails the build if the APK is unsigned or invalid) ----"
+          "${BT}apksigner" verify --verbose --print-certs "$APK"
+          echo "---- Manifest check ----"
+          "${BT}aapt" dump badging "$APK" | head -n 5
+
       - name: Verify APK permissions
         run: |
           AAPT=$(ls -d $ANDROID_HOME/build-tools/*/ | tail -1)aapt
