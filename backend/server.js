@@ -321,6 +321,15 @@ for (let i = 0; i <= MAX_GOALS; i++) {
   }
   const firstHalfGoalsProb = Math.round((firstMore / halfAll) * 100);
   const secondHalfGoalsProb = Math.round((secondMore / halfAll) * 100);
+
+  // First-half markets (estimate). First-half goals are taken as 45% of the
+  // full-match scoring rate, the same assumption as the half-goals model above.
+  const fhHome = 0.45 * lambdaHome;
+  const fhAway = 0.45 * lambdaAway;
+  const fhTotal = fhHome + fhAway;
+  const firstHalfOver05Prob = Math.round((1 - Math.exp(-fhTotal)) * 100);
+  const firstHalfOver15Prob = Math.round((1 - Math.exp(-fhTotal) * (1 + fhTotal)) * 100);
+  const firstHalfBttsProb = Math.round((1 - Math.exp(-fhHome)) * (1 - Math.exp(-fhAway)) * 100);
   const meetings = (r.h2h && r.h2h[pairKey(homeId, awayId)]) || [];
   const h2h = meetings
     .slice(-5)
@@ -342,6 +351,9 @@ for (let i = 0; i <= MAX_GOALS; i++) {
     btts: `${Math.round((pBtts / total) * 100)}%`,
     firstHalfGoalsProb,
     secondHalfGoalsProb,
+    firstHalfOver05Prob,
+    firstHalfOver15Prob,
+    firstHalfBttsProb,
     topTip,
     tipProb,
     homeForm: h.form.slice(-5),
@@ -471,6 +483,9 @@ try {
     cardRisk: pred && pred.cardRisk != null ? pred.cardRisk : 'N/A',
     firstHalfGoalsProb: pred ? pred.firstHalfGoalsProb ?? null : null,
     secondHalfGoalsProb: pred ? pred.secondHalfGoalsProb ?? null : null,
+    firstHalfOver05Prob: pred ? pred.firstHalfOver05Prob ?? null : null,
+    firstHalfOver15Prob: pred ? pred.firstHalfOver15Prob ?? null : null,
+    firstHalfBttsProb: pred ? pred.firstHalfBttsProb ?? null : null,
     homeCardsProb: pred ? pred.homeCardsProb ?? null : null,
     drawCardsProb: pred ? pred.drawCardsProb ?? null : null,
     awayCardsProb: pred ? pred.awayCardsProb ?? null : null,
@@ -732,7 +747,6 @@ function pickFixtures(allMatches) {
     ...finished.map((m) => formatFixture(m, true)),
   ];
 }
-
 // ---------- Standings and top scorers (Hybrid Router) ----------
 const tableCache = {};
 
@@ -884,6 +898,7 @@ app.get('/api/standings/:code', async (req, res) => {
     return sendTableError(res, `Standings ${code}`, err);
   }
 });
+
 app.get('/api/scorers/:code', async (req, res) => {
   const code = String(req.params.code || '').toUpperCase();
   if (!ALL_COMPETITIONS.includes(code)) return res.status(400).json({ error: 'Unknown competition' });
@@ -942,7 +957,6 @@ app.get('/api/scorers/:code', async (req, res) => {
     return sendTableError(res, `Scorers ${code}`, err);
   }
 });
-
 app.get('/api/odds/:sport', async (req, res) => {
   const sport = req.params.sport || 'soccer_epl';
   if (!ODDS_API_KEY) {
