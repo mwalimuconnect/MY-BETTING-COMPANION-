@@ -173,7 +173,8 @@ function formatEatDate(isoDate) {
 function isProlificTeam(teamName) {
   const name = teamName.toLowerCase();
   return PROLIFIC_TEAMS.some((t) => name.includes(t.toLowerCase()));
-  }
+}
+
 // ---------- Prediction model (for 12 core competitions) ----------
 let ratings = {};
 let ratingsBuiltAt = 0;
@@ -421,6 +422,7 @@ function formatFixture(item, showDate = false) {
   const fullTime = (item.score && item.score.fullTime) || {};
   const homeGoals = fullTime.home ?? 0;
   const awayGoals = fullTime.away ?? 0;
+  const halfTime = (item.score && item.score.halfTime) || {};
 
   const code = item.competition && item.competition.code;
   let pred = null;
@@ -481,6 +483,11 @@ try {
     isLive,
     isFinished,
     actualScore: isFinished ? `${homeGoals}-${awayGoals}` : 'Pending',
+    // Half-time score, e.g. "1-0". Empty when not finished or not reported.
+    halfTimeScore:
+      isFinished && halfTime.home != null && halfTime.away != null
+        ? `${halfTime.home}-${halfTime.away}`
+        : '',
       predictionCorrect: null,
       isProlific: prolific,
     isSample: false,
@@ -498,6 +505,7 @@ app.get('/api/fixtures', async (req, res) => {
     return res.status(500).json({ error: 'Failed to load fixtures' });
   }
 });
+
 // ---------- Extra Global Leagues via API-Football ----------
 let extraFixturesCache = { data: [], fetchedAt: 0 };
 let extraLastFailAt = 0;
@@ -724,6 +732,7 @@ function pickFixtures(allMatches) {
     ...finished.map((m) => formatFixture(m, true)),
   ];
 }
+
 // ---------- Standings and top scorers (Hybrid Router) ----------
 const tableCache = {};
 
@@ -875,7 +884,6 @@ app.get('/api/standings/:code', async (req, res) => {
     return sendTableError(res, `Standings ${code}`, err);
   }
 });
-
 app.get('/api/scorers/:code', async (req, res) => {
   const code = String(req.params.code || '').toUpperCase();
   if (!ALL_COMPETITIONS.includes(code)) return res.status(400).json({ error: 'Unknown competition' });
@@ -934,6 +942,7 @@ app.get('/api/scorers/:code', async (req, res) => {
     return sendTableError(res, `Scorers ${code}`, err);
   }
 });
+
 app.get('/api/odds/:sport', async (req, res) => {
   const sport = req.params.sport || 'soccer_epl';
   if (!ODDS_API_KEY) {
@@ -1115,6 +1124,7 @@ app.get('/api/club-site', async (req, res) => {
     res.status(502).json({ error: 'Could not load club sites' });
   }
 });
+
 app.get('/api/team-insights', async (req, res) => {
   const teamName = req.query.team;
   if (!teamName) {
@@ -1229,6 +1239,7 @@ function accessPayload(user) {
     name: user.name || '',
   };
 }
+
 // ---------------------------------------------------------------------------
 // POST /api/access/check  { phone, name? }
 // Access status only (used by SlipAccessManager). Creates the account with
@@ -1303,7 +1314,6 @@ app.post('/api/access/login', async (req, res) => {
     return res.status(500).json({ error: 'Server error signing in' });
   }
 });
-
 // ---------------------------------------------------------------------------
 // POST /api/access/status  { phone }
 // Used after the fingerprint unlock on a phone that already signed in.
