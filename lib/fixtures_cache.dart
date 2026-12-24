@@ -1,5 +1,6 @@
 import 'api_service.dart';
 import 'fixture_model.dart';
+import 'first_half_tracker.dart';
 
 /// One fixtures request for the whole app.
 ///
@@ -25,6 +26,7 @@ class FixturesCache {
     _inFlight = ApiService.fetchFixtures().then((list) {
       _data = list;
       _fetchedAt = DateTime.now();
+      FirstHalfTracker.update(list); // records and settles, runs in the background
       return list;
     }).whenComplete(() {
       _inFlight = null;
