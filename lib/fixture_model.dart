@@ -81,6 +81,7 @@ class FixtureModel {
   final String dateLabel; // e.g. "Thu 19 Nov"
   final String kickoffTime; // e.g. "01:30 EAT"
   final String actualScore; // e.g. "2-1", or "Pending"
+  final String halfTimeScore; // e.g. "1-0", or "" when unknown
   final List<String> homeForm;
   final List<String> awayForm;
   final List<H2HEntry> h2h;
@@ -127,6 +128,7 @@ class FixtureModel {
     this.dateLabel = '',
     this.kickoffTime = '',
     this.actualScore = 'Pending',
+    this.halfTimeScore = '',
     this.homeForm = const [],
     this.awayForm = const [],
     this.h2h = const [],
@@ -207,6 +209,16 @@ class FixtureModel {
   bool get effectiveIsFinished => isFinished || hasFinalScore;
   bool get effectiveIsLive => isLive && !effectiveIsFinished;
   bool get effectiveIsUpcoming => !effectiveIsLive && !effectiveIsFinished;
+
+  /// Parses (homeGoals, awayGoals) at half time, or null if unavailable.
+  (int, int)? get halfTimeGoals {
+    final parts = halfTimeScore.trim().split('-');
+    if (parts.length != 2) return null;
+    final int? h = int.tryParse(parts[0].trim());
+    final int? a = int.tryParse(parts[1].trim());
+    if (h == null || a == null) return null;
+    return (h, a);
+  }
 
   /// Parses (homeGoals, awayGoals) from actualScore, or null if unavailable.
   (int homeGoals, int awayGoals)? get parsedGoals {
@@ -383,6 +395,7 @@ class FixtureModel {
       dateLabel: j['dateLabel']?.toString() ?? '',
       kickoffTime: j['kickoffTime']?.toString() ?? '',
       actualScore: j['actualScore']?.toString() ?? 'Pending',
+      halfTimeScore: j['halfTimeScore']?.toString() ?? '',
       homeForm: _list(j['homeForm']),
       awayForm: _list(j['awayForm']),
       h2h: _h2h(j['h2h']),
