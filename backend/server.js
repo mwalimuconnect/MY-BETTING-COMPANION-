@@ -191,6 +191,10 @@ function pairKey(a, b) {
 }
 
 function buildRatings(matches) {
+  const htftCounts = {};
+  let htftTotal = 0;
+  let htFirstGoals = 0; // goals scored in the first half
+  let htFullGoals = 0;  // full-time goals, for the same matches
   const finished = matches
     .filter(
       (m) =>
@@ -232,6 +236,15 @@ function buildRatings(matches) {
     a.form.push(ga > gh ? 'W' : ga === gh ? 'D' : 'L');
     names[m.homeTeam.id] = m.homeTeam.shortName || m.homeTeam.name;
     names[m.awayTeam.id] = m.awayTeam.shortName || m.awayTeam.name;
+    const htScore = m.score.halfTime;
+    if (htScore && htScore.home != null && htScore.away != null) {
+      const code2 = (x, y) => (x > y ? 'H' : x === y ? 'D' : 'A');
+      const key = code2(htScore.home, htScore.away) + code2(gh, ga);
+      htftCounts[key] = (htftCounts[key] || 0) + 1;
+      htftTotal++;
+      htFirstGoals += htScore.home + htScore.away;
+      htFullGoals += gh + ga;
+    }
     h.recent.push({ utcDate: m.utcDate, venue: 'H', opponent: names[m.awayTeam.id], gf: gh, ga: ga, result: gh > ga ? 'W' : gh === ga ? 'D' : 'L' });
     a.recent.push({ utcDate: m.utcDate, venue: 'A', opponent: names[m.homeTeam.id], gf: ga, ga: gh, result: ga > gh ? 'W' : ga === gh ? 'D' : 'L' });
 
@@ -245,7 +258,6 @@ function buildRatings(matches) {
       ag: ga,
     });
   }
-
   for (const t of Object.values(teams)) t.recent = t.recent.slice(-5);
 
   const n = finished.length;
@@ -254,7 +266,53 @@ function buildRatings(matches) {
   const avgTeam = (avgHome + avgAway) / 2;
   if (avgTeam <= 0) return null;
 
-  return { teams, names, avgHome, avgAway, avgTeam, h2h };
+  return { teams, names, avgHome, avgAway, avgTeam, h2h, htftCounts, htftTotal, htFirstGoals, htFullGoals };
+}
+
+// Half-time / full-time probabilities for one league, measured from its
+// finished matches and shrunk toward the all-league pattern. Returns each of
+// the nine outcomes (HH, HD, HA, DH, ...) as a percentage, with the sample size.
+const HTFT_KEYS = ['HH', 'HD', 'HA', 'DH', 'DD', 'DA', 'AH', 'AD', 'AA'];
+const HTFT_SHRINK = 30;
+
+function htftFor(r) {
+  let gTotal = 0;
+  const gCounts = {};
+  for (const other of Object.values(ratings)) {
+    gTotal += other.htftTotal || 0;
+    for (const k of HTFT_KEYS) gCounts[k] = (gCounts[k] || 0) + (other.htftCounts?.[k] || 0);
+  }
+  const lCounts = r.htftCounts || {};
+  const lTotal = r.htftTotal || 0;
+
+  const raw = {};
+  for (const k of HTFT_KEYS) {
+    const globalP = gTotal > 0 ? (gCounts[k] || 0) / gTotal : 1 / HTFT_KEYS.length;
+    raw[k] = ((lCounts[k] || 0) + HTFT_SHRINK * globalP) / (lTotal + HTFT_SHRINK);
+  }
+  const sum = HTFT_KEYS.reduce((a, k) => a + raw[k], 0);
+  const probs = {};
+  for (const k of HTFT_KEYS) probs[k] = +((raw[k] / sum) * 100).toFixed(1);
+  return { probs, sample: lTotal, allLeaguesSample: gTotal };
+}
+
+// The share of goals scored in the first half, measured from this league's
+// finished matches with a half-time score. Leagues with few goals are pulled
+// toward the all-league share, so small samples don't give extreme figures.
+const FIRST_HALF_SHRINK_GOALS = 300;
+
+function firstHalfShare(r) {
+  let gFirst = 0;
+  let gFull = 0;
+  for (const other of Object.values(ratings)) {
+    gFirst += other.htFirstGoals || 0;
+    gFull += other.htFullGoals || 0;
+  }
+  const allShare = gFull > 0 ? gFirst / gFull : 0.45; // fallback until data exists
+  const lFirst = r.htFirstGoals || 0;
+  const lFull = r.htFullGoals || 0;
+  const share = (lFirst + FIRST_HALF_SHRINK_GOALS * allShare) / (lFull + FIRST_HALF_SHRINK_GOALS);
+  return { share, sample: r.htftTotal || 0, allLeaguesSample: gFull > 0 ? Object.values(ratings).reduce((a, o) => a + (o.htftTotal || 0), 0) : 0 };
 }
 
 function predictMatch(code, homeId, awayId, homeName, awayName) {
@@ -299,14 +357,15 @@ for (let i = 0; i <= MAX_GOALS; i++) {
     tipProb = favProb;
   }
 // Half with most goals: first and second half goals are treated as
-  // independent Poisson counts, with 45% and 55% of the full-match rate.
+  // independent Poisson counts, split by the measured first-half share.
+  const split = firstHalfShare(r);
   const lambdaT = lambdaHome + lambdaAway;
   const HALF_MAX = 14;
   const h1 = [];
   const h2 = [];
   for (let k = 0; k <= HALF_MAX; k++) {
-    h1.push(poisson(k, 0.45 * lambdaT));
-    h2.push(poisson(k, 0.55 * lambdaT));
+    h1.push(poisson(k, split.share * lambdaT));
+    h2.push(poisson(k, (1 - split.share) * lambdaT));
   }
   let firstMore = 0;
   let secondMore = 0;
@@ -322,14 +381,15 @@ for (let i = 0; i <= MAX_GOALS; i++) {
   const firstHalfGoalsProb = Math.round((firstMore / halfAll) * 100);
   const secondHalfGoalsProb = Math.round((secondMore / halfAll) * 100);
 
-  // First-half markets (estimate). First-half goals are taken as 45% of the
-  // full-match scoring rate, the same assumption as the half-goals model above.
-  const fhHome = 0.45 * lambdaHome;
-  const fhAway = 0.45 * lambdaAway;
+  // First-half markets, using the measured first-half share of goals.
+  const fhHome = split.share * lambdaHome;
+  const fhAway = split.share * lambdaAway;
   const fhTotal = fhHome + fhAway;
   const firstHalfOver05Prob = Math.round((1 - Math.exp(-fhTotal)) * 100);
   const firstHalfOver15Prob = Math.round((1 - Math.exp(-fhTotal) * (1 + fhTotal)) * 100);
   const firstHalfBttsProb = Math.round((1 - Math.exp(-fhHome)) * (1 - Math.exp(-fhAway)) * 100);
+
+  const htft = htftFor(r);
   const meetings = (r.h2h && r.h2h[pairKey(homeId, awayId)]) || [];
   const h2h = meetings
     .slice(-5)
@@ -354,6 +414,12 @@ for (let i = 0; i <= MAX_GOALS; i++) {
     firstHalfOver05Prob,
     firstHalfOver15Prob,
     firstHalfBttsProb,
+    htft: htft.probs,
+    firstHalfShare: Math.round(split.share * 1000) / 10,
+    firstHalfShareSample: split.sample,
+    firstHalfShareAllLeaguesSample: split.allLeaguesSample,
+    htftSample: htft.sample,
+    htftAllLeaguesSample: htft.allLeaguesSample,
     topTip,
     tipProb,
     homeForm: h.form.slice(-5),
@@ -486,6 +552,11 @@ try {
     firstHalfOver05Prob: pred ? pred.firstHalfOver05Prob ?? null : null,
     firstHalfOver15Prob: pred ? pred.firstHalfOver15Prob ?? null : null,
     firstHalfBttsProb: pred ? pred.firstHalfBttsProb ?? null : null,
+    htft: pred ? pred.htft ?? null : null,
+    firstHalfShare: pred ? pred.firstHalfShare ?? null : null,
+    firstHalfShareSample: pred ? pred.firstHalfShareSample ?? 0 : 0,
+    htftSample: pred ? pred.htftSample ?? 0 : 0,
+    htftAllLeaguesSample: pred ? pred.htftAllLeaguesSample ?? 0 : 0,
     homeCardsProb: pred ? pred.homeCardsProb ?? null : null,
     drawCardsProb: pred ? pred.drawCardsProb ?? null : null,
     awayCardsProb: pred ? pred.awayCardsProb ?? null : null,
@@ -747,6 +818,7 @@ function pickFixtures(allMatches) {
     ...finished.map((m) => formatFixture(m, true)),
   ];
 }
+
 // ---------- Standings and top scorers (Hybrid Router) ----------
 const tableCache = {};
 
@@ -756,7 +828,6 @@ function isEmptyPayload(data) {
   if (data.scorers) return data.scorers.length === 0;
   return true;
 }
-
 async function cachedFootballData(cacheKey, url, params, mapper, ttl = TABLE_TTL_MS) {
   const now = Date.now();
   const cached = tableCache[cacheKey];
@@ -957,6 +1028,7 @@ app.get('/api/scorers/:code', async (req, res) => {
     return sendTableError(res, `Scorers ${code}`, err);
   }
 });
+
 app.get('/api/odds/:sport', async (req, res) => {
   const sport = req.params.sport || 'soccer_epl';
   if (!ODDS_API_KEY) {
@@ -1209,7 +1281,6 @@ const userAccessSchema = new mongoose.Schema(
   },
   { timestamps: true }
 );
-
 const UserAccess = mongoose.model('UserAccess', userAccessSchema);
 
 const ADMIN_PHONES = ['254712489816'];
@@ -1328,6 +1399,7 @@ app.post('/api/access/login', async (req, res) => {
     return res.status(500).json({ error: 'Server error signing in' });
   }
 });
+
 // ---------------------------------------------------------------------------
 // POST /api/access/status  { phone }
 // Used after the fingerprint unlock on a phone that already signed in.
