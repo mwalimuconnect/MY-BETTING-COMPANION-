@@ -435,7 +435,8 @@ class SlipGenerator {
         );
     }
   }
-    // ------------------------------------------------------------
+
+  // ------------------------------------------------------------
   // Probability / odds helpers
   // ------------------------------------------------------------
   /// Returns a percentage in (0, 100) or null if missing/invalid.
@@ -453,22 +454,13 @@ class SlipGenerator {
 
   /// Over 1.5 probability: the explicit figure, or an estimate from Over 2.5.
   /// Shared so slips and the Prolific log never disagree on it.
-  static double? estimateOver15(FixtureModel f) {
-    final double? explicit = percent(f.over15Goals);
-    if (explicit != null) return explicit;
-    final double? o25 = percent(f.over25Goals);
-    return o25 == null ? null : (o25 + 16.0).clamp(55.0, 88.0).toDouble();
-  }
+  /// Over 1.5 probability from the server's model. Null when the server has
+  /// no figure for the match, so no estimate is made in its place.
+  static double? estimateOver15(FixtureModel f) => percent(f.over15Goals);
 
-  /// Under 4.5 probability: the explicit figure, or an estimate from Over 2.5.
-  static double? estimateUnder45(FixtureModel f) {
-    final double? explicit = percent(f.under45Goals);
-    if (explicit != null) return explicit;
-    final double? o25 = percent(f.over25Goals);
-    return o25 == null
-        ? null
-        : (100.0 - o25 + 35.0).clamp(65.0, 95.0).toDouble();
-  }
+  /// Under 4.5 probability from the server's model. Null when the server has
+  /// no figure for the match, so no estimate is made in its place.
+  static double? estimateUnder45(FixtureModel f) => percent(f.under45Goals);
 
   static double _impliedOdds(double prob) {
     if (prob <= 1.0 || prob >= 100.0) return 1.25;
@@ -554,8 +546,7 @@ class SlipGenerator {
       maxLegsPerLeague: maxLegsPerLeague,
     );
   }
-
-  // ------------------------------------------------------------
+    // ------------------------------------------------------------
   // Candidate building (one fixture -> 0..n candidates)
   // ------------------------------------------------------------
   static List<_Candidate> _candidatesForFixture(
