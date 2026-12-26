@@ -55,6 +55,30 @@ class PlayerScorerTip {
   }
 }
 
+/// A scoreline and its probability, in percent.
+class ScoreProb {
+  final String score;
+  final double prob;
+
+  const ScoreProb(this.score, this.prob);
+}
+
+Map<String, double> _doubleMap(dynamic raw) {
+  if (raw is! Map) return const {};
+  return {
+    for (final e in raw.entries) e.key.toString(): (e.value as num).toDouble(),
+  };
+}
+
+List<ScoreProb> _scoreList(dynamic raw) {
+  if (raw is! List) return const [];
+  return [
+    for (final e in raw)
+      if (e is Map)
+        ScoreProb(e['score']?.toString() ?? '', (e['prob'] as num?)?.toDouble() ?? 0),
+  ];
+}
+
 class FixtureModel {
   final String? key;
   final String homeTeam;
@@ -102,6 +126,11 @@ class FixtureModel {
   final double? firstHalfOver05Prob;
   final double? firstHalfOver15Prob;
   final double? firstHalfBttsProb;
+  final Map<String, double> htft; // nine half-time/full-time outcomes, in percent
+  final int htftSample;
+  final Map<String, double> halfTime1x2; // home / draw / away, in percent
+  final List<ScoreProb> halfTimeCorrectScores;
+  final List<ScoreProb> fullTimeCorrectScores;
   final double? homeCardsProb;
   final double? drawCardsProb;
   final double? awayCardsProb;
@@ -150,6 +179,11 @@ class FixtureModel {
     this.firstHalfOver05Prob,
     this.firstHalfOver15Prob,
     this.firstHalfBttsProb,
+    this.htft = const {},
+    this.htftSample = 0,
+    this.halfTime1x2 = const {},
+    this.halfTimeCorrectScores = const [],
+    this.fullTimeCorrectScores = const [],
     this.homeCardsProb,
     this.drawCardsProb,
     this.awayCardsProb,
@@ -420,6 +454,11 @@ class FixtureModel {
       firstHalfOver05Prob: _dOpt(j['firstHalfOver05Prob']),
       firstHalfOver15Prob: _dOpt(j['firstHalfOver15Prob']),
       firstHalfBttsProb: _dOpt(j['firstHalfBttsProb']),
+      htft: _doubleMap(j['htft']),
+      htftSample: (j['htftSample'] as num?)?.toInt() ?? 0,
+      halfTime1x2: _doubleMap(j['halfTime1x2']),
+      halfTimeCorrectScores: _scoreList(j['halfTimeCorrectScores']),
+      fullTimeCorrectScores: _scoreList(j['fullTimeCorrectScores']),
       homeCardsProb: _dOpt(j['homeCardsProb']),
       drawCardsProb: _dOpt(j['drawCardsProb']),
       awayCardsProb: _dOpt(j['awayCardsProb']),
