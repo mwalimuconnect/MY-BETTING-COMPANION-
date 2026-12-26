@@ -6,20 +6,22 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'fixture_model.dart';
 import 'suggested_slip_store.dart' show WriteQueue;
 
-/// One tracked first-half prediction. Nothing here is staked.
+/// One tracked prediction. Nothing here is staked.
 class FirstHalfPick {
-  final String id; // fixtureKey|market, one per match and market
+  final String id; // fixtureKey|market, plus |selection when there is one
   final String fixtureKey;
   final String market;
+  final String selection; // e.g. "HH", "1-0", "H". Empty for simple markets.
   final String match;
   final double prob; // model probability, in percent
   final DateTime recordedAt;
-  final bool? won; // null until the half-time score is known
+  final bool? won; // null until the result is known
 
   const FirstHalfPick({
     required this.id,
     required this.fixtureKey,
     required this.market,
+    this.selection = '',
     required this.match,
     required this.prob,
     required this.recordedAt,
@@ -30,6 +32,7 @@ class FirstHalfPick {
         id: id,
         fixtureKey: fixtureKey,
         market: market,
+        selection: selection,
         match: match,
         prob: prob,
         recordedAt: recordedAt,
@@ -40,6 +43,7 @@ class FirstHalfPick {
         'id': id,
         'fixtureKey': fixtureKey,
         'market': market,
+        'selection': selection,
         'match': match,
         'prob': prob,
         'recordedAt': recordedAt.toIso8601String(),
@@ -50,6 +54,7 @@ class FirstHalfPick {
         id: j['id']?.toString() ?? '',
         fixtureKey: j['fixtureKey']?.toString() ?? '',
         market: j['market']?.toString() ?? '',
+        selection: j['selection']?.toString() ?? '',
         match: j['match']?.toString() ?? '',
         prob: (j['prob'] as num?)?.toDouble() ?? 0,
         recordedAt: DateTime.tryParse(j['recordedAt']?.toString() ?? '') ??
@@ -58,27 +63,85 @@ class FirstHalfPick {
       );
 }
 
-/// The three first-half markets the app tracks.
-class _Market {
-  final String name;
-  final double? Function(FixtureModel f) prob;
-  final bool Function(int home, int away) won;
+/// A prediction the model made for one match, before it is recorded.
+class _Candidate {
+  final String market;
+  final String selection;
+  final double prob;
 
-  const _Market(this.name, this.prob, this.won);
+  const _Candidate(this.market, this.selection, this.prob);
 }
 
-final List<_Market> _markets = [
-  _Market('1H Over 0.5', (f) => f.firstHalfOver05Prob,
-      (h, a) => h + a >= 1),
-  _Market('1H Over 1.5', (f) => f.firstHalfOver15Prob,
-      (h, a) => h + a >= 2),
-  _Market('1H BTTS', (f) => f.firstHalfBttsProb,
-      (h, a) => h >= 1 && a >= 1),
-];
+/// Every prediction the app makes for a match that the tracker follows.
+List<_Candidate> _candidatesFor(FixtureModel f) {
+  final out = <_Candidate>[];
+  void add(String market, String selection, double? prob) {
+    if (prob != null) out.add(_Candidate(market, selection, prob));
+  }
+
+  add('1H Over 0.5', '', f.firstHalfOver05Prob);
+  add('1H Over 1.5', '', f.firstHalfOver15Prob);
+  add('1H BTTS', '', f.firstHalfBttsProb);
+
+  final ht = f.halfTime1x2;
+  if (ht.isNotEmpty) {
+    add('HT result', 'H', ht['home']);
+    add('HT result', 'D', ht['draw']);
+    add('HT result', 'A', ht['away']);
+  }
+  for (final e in f.htft.entries) {
+    add('HT/FT', e.key, e.value);
+  }
+  for (final s in f.halfTimeCorrectScores) {
+    add('HT score', s.score, s.prob);
+  }
+  for (final s in f.fullTimeCorrectScores) {
+    add('FT score', s.score, s.prob);
+  }
+  return out;
+}
+
+String _outcome(int a, int b) => a > b ? 'H' : (a == b ? 'D' : 'A');
+
+/// Whether a tracked prediction came true, given the half-time and final scores.
+bool _resolve(String market, String selection, (int, int) ht, (int, int) ft) {
+  switch (market) {
+    case '1H Over 0.5':
+      return ht.$1 + ht.$2 >= 1;
+    case '1H Over 1.5':
+      return ht.$1 + ht.$2 >= 2;
+    case '1H BTTS':
+      return ht.$1 >= 1 && ht.$2 >= 1;
+    case 'HT result':
+      return _outcome(ht.$1, ht.$2) == selection;
+    case 'HT/FT':
+      return selection.length == 2 &&
+          _outcome(ht.$1, ht.$2) == selection[0] &&
+          _outcome(ft.$1, ft.$2) == selection[1];
+    case 'HT score':
+      return selection == '${ht.$1}-${ht.$2}';
+    case 'FT score':
+      return selection == '${ft.$1}-${ft.$2}';
+  }
+  return false;
+}
+
+/// The final score from the fixture, or null if the match has not finished.
+(int, int)? _finalScore(FixtureModel f) {
+  final parts = f.actualScore.split('-');
+  if (parts.length != 2) return null;
+  final int? h = int.tryParse(parts[0].trim());
+  final int? a = int.tryParse(parts[1].trim());
+  if (h == null || a == null) return null;
+  return (h, a);
+}
+
+String _pickId(String key, String market, String selection) =>
+    selection.isEmpty ? '$key|$market' : '$key|$market|$selection';
 
 class FirstHalfTracker {
   static const String _key = 'first_half_picks_v1';
-  static const int _maxKept = 3000;
+  static const int _maxKept = 20000;
   static final WriteQueue _queue = WriteQueue();
 
   static Future<List<FirstHalfPick>> load() async {
@@ -93,7 +156,7 @@ class FirstHalfTracker {
           if (e is Map) FirstHalfPick.fromJson(Map<String, dynamic>.from(e)),
       ];
     } catch (e) {
-      debugPrint('Could not load first-half picks: $e');
+      debugPrint('Could not load tracked predictions: $e');
       return [];
     }
   }
@@ -109,8 +172,8 @@ class FirstHalfTracker {
     );
   }
 
-  /// Called whenever fixtures load. Records each upcoming match's first-half
-  /// predictions once, before kickoff, then settles any finished match.
+  /// Called whenever fixtures load. Records each upcoming match's predictions
+  /// once, before kickoff, then settles any finished match.
   static Future<void> update(List<FixtureModel> fixtures) {
     return _queue.run(() async {
       try {
@@ -124,16 +187,16 @@ class FirstHalfTracker {
           final DateTime? kickoff = f.kickoff;
           if (kickoff == null || !kickoff.isAfter(now)) continue;
 
-          for (final m in _markets) {
-            final double? prob = m.prob(f);
-            final String id = '$key|${m.name}';
-            if (prob == null || known.contains(id)) continue;
+          for (final c in _candidatesFor(f)) {
+            final String id = _pickId(key, c.market, c.selection);
+            if (known.contains(id)) continue;
             picks.add(FirstHalfPick(
               id: id,
               fixtureKey: key,
-              market: m.name,
+              market: c.market,
+              selection: c.selection,
               match: '${f.homeTeam} vs ${f.awayTeam}',
-              prob: prob,
+              prob: c.prob,
               recordedAt: now,
               won: null,
             ));
@@ -149,16 +212,16 @@ class FirstHalfTracker {
           final p = picks[i];
           if (p.won != null) continue;
           final FixtureModel? f = byKey[p.fixtureKey];
-          final (int, int)? ht = f?.halfTimeGoals;
-          if (f == null || !f.effectiveIsFinished || ht == null) continue;
-          final _Market market =
-              _markets.firstWhere((x) => x.name == p.market);
-          picks[i] = p.withResult(market.won(ht.$1, ht.$2));
+          if (f == null || !f.effectiveIsFinished) continue;
+          final (int, int)? ht = f.halfTimeGoals;
+          final (int, int)? ft = _finalScore(f);
+          if (ht == null || ft == null) continue;
+          picks[i] = p.withResult(_resolve(p.market, p.selection, ht, ft));
         }
 
         await _save(picks);
       } catch (e) {
-        debugPrint('First-half tracker update failed: $e');
+        debugPrint('Tracker update failed: $e');
       }
     });
   }
@@ -176,16 +239,26 @@ class FirstHalfSummary {
   double get hitRate => settled == 0 ? 0 : wins / settled * 100;
 }
 
+const List<String> _trackedMarkets = [
+  '1H Over 0.5',
+  '1H Over 1.5',
+  '1H BTTS',
+  'HT result',
+  'HT/FT',
+  'HT score',
+  'FT score',
+];
+
 List<FirstHalfSummary> summarise(List<FirstHalfPick> picks) {
   final out = <FirstHalfSummary>[];
-  for (final m in _markets) {
-    final mine = picks.where((p) => p.market == m.name).toList();
+  for (final name in _trackedMarkets) {
+    final mine = picks.where((p) => p.market == name).toList();
     final settled = mine.where((p) => p.won != null).toList();
     final wins = settled.where((p) => p.won == true).length;
     final avg = mine.isEmpty
         ? 0.0
         : mine.map((p) => p.prob).reduce((a, b) => a + b) / mine.length;
-    out.add(FirstHalfSummary(m.name, settled.length, wins, avg));
+    out.add(FirstHalfSummary(name, settled.length, wins, avg));
   }
   return out;
 }
@@ -213,7 +286,7 @@ class FirstHalfTrackerCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const Text(
-                    'FIRST-HALF TRACKER (no stakes)',
+                    'PREDICTIONS TRACKER (no stakes)',
                     style: TextStyle(
                       fontWeight: FontWeight.bold,
                       color: Color(0xFF008080),
@@ -242,7 +315,7 @@ class FirstHalfTrackerCard extends StatelessWidget {
   }
 }
 
-/// Every tracked first-half prediction, newest first.
+/// Every tracked prediction, newest first.
 class FirstHalfTrackerScreen extends StatelessWidget {
   final List<FirstHalfPick> picks;
 
@@ -253,9 +326,9 @@ class FirstHalfTrackerScreen extends StatelessWidget {
     final sorted = [...picks]
       ..sort((a, b) => b.recordedAt.compareTo(a.recordedAt));
     return Scaffold(
-      appBar: AppBar(title: const Text('First-half tracker')),
+      appBar: AppBar(title: const Text('Predictions tracker')),
       body: sorted.isEmpty
-          ? const Center(child: Text('No first-half predictions tracked yet.'))
+          ? const Center(child: Text('No predictions tracked yet.'))
           : ListView.builder(
               padding: const EdgeInsets.all(12),
               itemCount: sorted.length,
@@ -267,11 +340,14 @@ class FirstHalfTrackerScreen extends StatelessWidget {
                 final Color color = p.won == null
                     ? Colors.orange
                     : (p.won! ? Colors.green : Colors.red);
+                final String label = p.selection.isEmpty
+                    ? p.market
+                    : '${p.market} ${p.selection}';
                 return ListTile(
                   dense: true,
-                  title: Text('${p.match}  |  ${p.market}'),
+                  title: Text('${p.match}  |  $label'),
                   subtitle: Text(
-                    'Model ${p.prob.toStringAsFixed(0)}%  |  recorded '
+                    'Model ${p.prob.toStringAsFixed(1)}%  |  recorded '
                     '${p.recordedAt.day}/${p.recordedAt.month}',
                   ),
                   trailing: Text(
