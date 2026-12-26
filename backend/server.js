@@ -258,6 +258,7 @@ function buildRatings(matches) {
       ag: ga,
     });
   }
+
   for (const t of Object.values(teams)) t.recent = t.recent.slice(-5);
 
   const n = finished.length;
@@ -390,6 +391,31 @@ for (let i = 0; i <= MAX_GOALS; i++) {
   const firstHalfBttsProb = Math.round((1 - Math.exp(-fhHome)) * (1 - Math.exp(-fhAway)) * 100);
 
   const htft = htftFor(r);
+
+  // Most likely scorelines. Half-time uses the measured first-half share; the
+  // full-time scoreline uses the same team strengths as the other markets.
+  const htLamH = split.share * lambdaHome;
+  const htLamA = split.share * lambdaAway;
+  const htScores = [];
+  const ftScores = [];
+  for (let i = 0; i <= 6; i++) {
+    for (let j = 0; j <= 6; j++) {
+      htScores.push({ score: `${i}-${j}`, p: poisson(i, htLamH) * poisson(j, htLamA) });
+      ftScores.push({ score: `${i}-${j}`, p: poisson(i, lambdaHome) * poisson(j, lambdaAway) });
+    }
+  }
+  const topThree = (arr) =>
+    arr.sort((a, b) => b.p - a.p).slice(0, 3).map((x) => ({ score: x.score, prob: +(x.p * 100).toFixed(1) }));
+  const halfTimeCorrectScores = topThree(htScores);
+  const fullTimeCorrectScores = topThree(ftScores);
+
+  // Half-time 1X2, summed from the measured half-time / full-time outcomes.
+  const sumHt = (keys) => keys.reduce((a, k) => a + (htft.probs[k] || 0), 0);
+  const halfTime1x2 = {
+    home: +sumHt(['HH', 'HD', 'HA']).toFixed(1),
+    draw: +sumHt(['DH', 'DD', 'DA']).toFixed(1),
+    away: +sumHt(['AH', 'AD', 'AA']).toFixed(1),
+  };
   const meetings = (r.h2h && r.h2h[pairKey(homeId, awayId)]) || [];
   const h2h = meetings
     .slice(-5)
@@ -415,6 +441,9 @@ for (let i = 0; i <= MAX_GOALS; i++) {
     firstHalfOver15Prob,
     firstHalfBttsProb,
     htft: htft.probs,
+    halfTime1x2,
+    halfTimeCorrectScores,
+    fullTimeCorrectScores,
     firstHalfShare: Math.round(split.share * 1000) / 10,
     firstHalfShareSample: split.sample,
     firstHalfShareAllLeaguesSample: split.allLeaguesSample,
@@ -553,6 +582,9 @@ try {
     firstHalfOver15Prob: pred ? pred.firstHalfOver15Prob ?? null : null,
     firstHalfBttsProb: pred ? pred.firstHalfBttsProb ?? null : null,
     htft: pred ? pred.htft ?? null : null,
+    halfTime1x2: pred ? pred.halfTime1x2 ?? null : null,
+    halfTimeCorrectScores: pred ? pred.halfTimeCorrectScores ?? [] : [],
+    fullTimeCorrectScores: pred ? pred.fullTimeCorrectScores ?? [] : [],
     firstHalfShare: pred ? pred.firstHalfShare ?? null : null,
     firstHalfShareSample: pred ? pred.firstHalfShareSample ?? 0 : 0,
     htftSample: pred ? pred.htftSample ?? 0 : 0,
@@ -828,6 +860,7 @@ function isEmptyPayload(data) {
   if (data.scorers) return data.scorers.length === 0;
   return true;
 }
+
 async function cachedFootballData(cacheKey, url, params, mapper, ttl = TABLE_TTL_MS) {
   const now = Date.now();
   const cached = tableCache[cacheKey];
@@ -865,9 +898,8 @@ async function cachedApiFootballTable(cacheKey, endpoint, params, mapper) {
       headers: { 'x-apisports-key': API_FOOTBALL_KEY },
       params,
       timeout: 20000,
-    });
-
-    if (hasApiErrors(res.data)) {
+    })
+   if (hasApiErrors(res.data)) {
       const e = new Error('API-Football: ' + JSON.stringify(res.data.errors));
       e.planBlocked = Boolean(res.data.errors.plan);
       if (e.planBlocked) tableCache[cacheKey + ':blocked'] = now;
@@ -1281,6 +1313,7 @@ const userAccessSchema = new mongoose.Schema(
   },
   { timestamps: true }
 );
+
 const UserAccess = mongoose.model('UserAccess', userAccessSchema);
 
 const ADMIN_PHONES = ['254712489816'];
