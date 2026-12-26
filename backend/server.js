@@ -898,8 +898,9 @@ async function cachedApiFootballTable(cacheKey, endpoint, params, mapper) {
       headers: { 'x-apisports-key': API_FOOTBALL_KEY },
       params,
       timeout: 20000,
-    })
-   if (hasApiErrors(res.data)) {
+    });
+
+    if (hasApiErrors(res.data)) {
       const e = new Error('API-Football: ' + JSON.stringify(res.data.errors));
       e.planBlocked = Boolean(res.data.errors.plan);
       if (e.planBlocked) tableCache[cacheKey + ':blocked'] = now;
@@ -969,7 +970,6 @@ app.get('/api/standings/:code', async (req, res) => {
       return sendTableError(res, `API-Football Standings ${code}`, err);
     }
   }
-
   if (!FOOTBALL_DATA_TOKEN) return res.status(503).json({ error: 'Server token not set' });
   try {
     const data = await cachedFootballData(
@@ -1624,6 +1624,215 @@ app.get('/api/app-download', async (req, res) => {
   }
 });
 
+
+// ---------- Walk-forward backtest ----------
+// Each finished match is predicted using only the matches played before it,
+// then compared with the real result. Nothing from the future is used.
+const BACKTEST_MIN_TRAIN = 60;
+const backtestState = { status: 'idle', startedAt: null, finishedAt: null, results: null, error: null };
+
+const roundTo3 = (x) => Math.round(x * 1000) / 1000;
+const outcome3 = (a, b) => (a > b ? 'H' : a === b ? 'D' : 'A');
+const hasHalf = (m) => m.score && m.score.halfTime && m.score.halfTime.home != null && m.score.halfTime.away != null;
+const finalOf = (m) => [m.score.fullTime.home, m.score.fullTime.away];
+const halfOf = (m) => [m.score.halfTime.home, m.score.halfTime.away];
+
+function newBinary() {
+  return { n: 0, ll: 0, llBase: 0, brier: 0, brierBase: 0, buckets: Array.from({ length: 5 }, () => ({ n: 0, hits: 0, predSum: 0 })) };
+}
+function newMulti() { return { n: 0, ll: 0, llBase: 0 }; }
+function newScore() { return { n: 0, top1: 0, top3: 0, baseTop1: 0, baseTop3: 0 }; }
+
+function addBinary(m, p, base, hit) {
+  const y = hit ? 1 : 0;
+  const pc = Math.min(Math.max(p, 1e-6), 1 - 1e-6);
+  const bc = Math.min(Math.max(base, 1e-6), 1 - 1e-6);
+  m.n++;
+  m.ll += -Math.log(y ? pc : 1 - pc);
+  m.llBase += -Math.log(y ? bc : 1 - bc);
+  m.brier += (pc - y) ** 2;
+  m.brierBase += (bc - y) ** 2;
+  const b = m.buckets[Math.min(4, Math.floor(p * 5))];
+  b.n++;
+  b.hits += y;
+  b.predSum += p;
+}
+function addMulti(m, pActual, baseActual) {
+  m.n++;
+  m.ll += -Math.log(Math.max(pActual, 1e-6));
+  m.llBase += -Math.log(Math.max(baseActual, 1e-6));
+}
+function addScore(st, predicted, actual, baseList) {
+  st.n++;
+  if (predicted[0] === actual) st.top1++;
+  if (predicted.slice(0, 3).includes(actual)) st.top3++;
+  if (baseList[0] === actual) st.baseTop1++;
+  if (baseList.slice(0, 3).includes(actual)) st.baseTop3++;
+}
+
+function summarizeBinary(m) {
+  if (m.n === 0) return { n: 0 };
+  return {
+    n: m.n,
+    observedRate: roundTo3(m.buckets.reduce((a, b) => a + b.hits, 0) / m.n * 100),
+    logLoss: roundTo3(m.ll / m.n),
+    baselineLogLoss: roundTo3(m.llBase / m.n),
+    brier: roundTo3(m.brier / m.n),
+    baselineBrier: roundTo3(m.brierBase / m.n),
+    calibration: m.buckets.map((b, i) => ({
+      band: `${i * 20}-${i * 20 + 19}%`,
+      n: b.n,
+      predictedAvg: b.n ? roundTo3(b.predSum / b.n * 100) : null,
+      observed: b.n ? roundTo3(b.hits / b.n * 100) : null,
+    })),
+  };
+}
+function summarizeMulti(m) {
+  if (m.n === 0) return { n: 0 };
+  return { n: m.n, logLoss: roundTo3(m.ll / m.n), baselineLogLoss: roundTo3(m.llBase / m.n) };
+}
+function summarizeScore(st) {
+  if (st.n === 0) return { n: 0 };
+  const pct = (x) => roundTo3(x / st.n * 100);
+  return { n: st.n, top1Hit: pct(st.top1), top3Hit: pct(st.top3), baselineTop1Hit: pct(st.baseTop1), baselineTop3Hit: pct(st.baseTop3) };
+}
+
+// The three most common scorelines in a list of scorelines.
+function topScores(list) {
+  const counts = {};
+  for (const s of list) counts[s] = (counts[s] || 0) + 1;
+  return Object.keys(counts).sort((a, b) => counts[b] - counts[a]);
+}
+
+function backtestCompetition(code, rawMatches) {
+  const done = rawMatches
+    .filter((m) => m.score && m.score.fullTime && m.score.fullTime.home != null && hasHalf(m))
+    .sort((a, b) => new Date(a.utcDate) - new Date(b.utcDate));
+
+  const bin = { '1H Over 0.5': newBinary(), '1H Over 1.5': newBinary(), '1H BTTS': newBinary() };
+  const multi = { 'HT result': newMulti(), 'HT/FT': newMulti() };
+  const score = { 'HT score': newScore(), 'FT score': newScore() };
+  let tested = 0;
+  let skipped = 0;
+  const liveRatings = ratings;
+
+  for (let i = BACKTEST_MIN_TRAIN; i < done.length; i++) {
+    const test = done[i];
+    const train = done.slice(0, i);
+    const trainHalf = train.filter(hasHalf);
+    const nHalf = trainHalf.length;
+
+    // Predict from the training matches only. The live ratings are restored
+    // in the same synchronous step, so nothing else sees the swap.
+    const built = buildRatings(train);
+    if (!built) { skipped++; continue; }
+    ratings = { [code]: built };
+    let pred = null;
+    try {
+      pred = predictMatch(code, test.homeTeam.id, test.awayTeam.id, test.homeTeam.name, test.awayTeam.name);
+    } finally {
+      ratings = liveRatings;
+    }
+    if (!pred || !pred.htft || !pred.halfTime1x2 || !pred.firstHalfOver05Prob) { skipped++; continue; }
+    tested++;
+
+    // Baselines use only the training matches, with light smoothing.
+    const shareOf = (fn) => (trainHalf.filter(fn).length + 1) / (nHalf + 2);
+    const tot = (m) => halfOf(m)[0] + halfOf(m)[1];
+    const base05 = shareOf((m) => tot(m) >= 1);
+    const base15 = shareOf((m) => tot(m) >= 2);
+    const baseBtts = shareOf((m) => halfOf(m)[0] >= 1 && halfOf(m)[1] >= 1);
+    const htCount = { H: 0, D: 0, A: 0 };
+    const htftCount = {};
+    for (const m of trainHalf) {
+      const [hh, ha] = halfOf(m);
+      const [fh, fa] = finalOf(m);
+      const ho = outcome3(hh, ha);
+      htCount[ho]++;
+      htftCount[ho + outcome3(fh, fa)] = (htftCount[ho + outcome3(fh, fa)] || 0) + 1;
+    }
+
+    // Actual results for the test match.
+    const [hh, ha] = halfOf(test);
+    const [fh, fa] = finalOf(test);
+    const htAct = outcome3(hh, ha);
+    const ftAct = outcome3(fh, fa);
+
+    addBinary(bin['1H Over 0.5'], pred.firstHalfOver05Prob / 100, base05, hh + ha >= 1);
+    addBinary(bin['1H Over 1.5'], pred.firstHalfOver15Prob / 100, base15, hh + ha >= 2);
+    addBinary(bin['1H BTTS'], pred.firstHalfBttsProb / 100, baseBtts, hh >= 1 && ha >= 1);
+
+    const htPct = { H: pred.halfTime1x2.home, D: pred.halfTime1x2.draw, A: pred.halfTime1x2.away };
+    addMulti(multi['HT result'], (htPct[htAct] || 0) / 100, (htCount[htAct] + 1) / (nHalf + 3));
+
+    const htftKey = htAct + ftAct;
+    addMulti(multi['HT/FT'], (pred.htft[htftKey] || 0) / 100, ((htftCount[htftKey] || 0) + 1) / (nHalf + 9));
+
+    const htScores = pred.halfTimeCorrectScores.map((x) => x.score);
+    const ftScores = pred.fullTimeCorrectScores.map((x) => x.score);
+    addScore(score['HT score'], htScores, `${hh}-${ha}`, topScores(trainHalf.map((m) => halfOf(m).join('-'))));
+    addScore(score['FT score'], ftScores, `${fh}-${fa}`, topScores(train.map((m) => finalOf(m).join('-'))));
+  }
+
+  return {
+    competition: code,
+    matchesWithHalfTime: done.length,
+    tested,
+    skipped,
+    markets: {
+      '1H Over 0.5': summarizeBinary(bin['1H Over 0.5']),
+      '1H Over 1.5': summarizeBinary(bin['1H Over 1.5']),
+      '1H BTTS': summarizeBinary(bin['1H BTTS']),
+      'HT result': summarizeMulti(multi['HT result']),
+      'HT/FT': summarizeMulti(multi['HT/FT']),
+      'HT score': summarizeScore(score['HT score']),
+      'FT score': summarizeScore(score['FT score']),
+    },
+  };
+}
+
+async function fetchForBacktest(code) {
+  try {
+    return await fetchCompetitionMatches(code);
+  } catch (err) {
+    if (err.response && err.response.status === 429) {
+      await sleep(65000);
+      return fetchCompetitionMatches(code);
+    }
+    throw err;
+  }
+}
+
+async function runBacktest() {
+  backtestState.status = 'running';
+  backtestState.startedAt = new Date().toISOString();
+  backtestState.finishedAt = null;
+  backtestState.error = null;
+  try {
+    const out = {};
+    for (const code of CORE_COMPETITIONS) {
+      const matches = await fetchForBacktest(code);
+      out[code] = backtestCompetition(code, matches);
+      backtestState.results = { ...out }; // shows each competition as it finishes
+      await sleep(7000); // stay under football-data's per-minute limit
+    }
+    backtestState.status = 'done';
+  } catch (err) {
+    backtestState.status = 'error';
+    backtestState.error = err.message;
+  }
+  backtestState.finishedAt = new Date().toISOString();
+}
+
+// GET /api/backtest shows the latest results. GET /api/backtest?run=1 starts a run.
+app.get('/api/backtest', (req, res) => {
+  if (req.query.run === '1' && backtestState.status !== 'running') {
+    runBacktest();
+  }
+  res.json(backtestState);
+});
+
 app.listen(PORT, '0.0.0.0', () => {
   console.log(`Server active on port ${PORT}`);
 });
+  
