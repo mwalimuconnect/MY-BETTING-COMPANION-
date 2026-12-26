@@ -263,7 +263,7 @@ List<FirstHalfSummary> summarise(List<FirstHalfPick> picks) {
   return out;
 }
 
-/// A card for the Prolific list: hit rate by market, tap for the full list.
+/// A card for the Prolific list: a table of results by market. Tap it for the full list.
 class FirstHalfTrackerCard extends StatelessWidget {
   const FirstHalfTrackerCard({super.key});
 
@@ -274,6 +274,22 @@ class FirstHalfTrackerCard extends StatelessWidget {
       builder: (context, snap) {
         final picks = snap.data ?? const <FirstHalfPick>[];
         final rows = summarise(picks);
+
+        const headerStyle = TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.bold,
+          color: Color(0xFF008080),
+        );
+        const cellStyle = TextStyle(fontSize: 13);
+
+        Widget cell(String text,
+            {TextStyle style = cellStyle, TextAlign align = TextAlign.left}) {
+          return Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
+            child: Text(text, style: style, textAlign: align),
+          );
+        }
+
         return Card(
           margin: const EdgeInsets.fromLTRB(12, 8, 12, 8),
           child: InkWell(
@@ -292,19 +308,46 @@ class FirstHalfTrackerCard extends StatelessWidget {
                       color: Color(0xFF008080),
                     ),
                   ),
-                  const SizedBox(height: 8),
-                  for (final r in rows)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 2),
-                      child: Text(
-                        r.settled == 0
-                            ? '${r.market}: waiting for results'
-                            : '${r.market}: ${r.wins}/${r.settled} hit '
-                                '(${r.hitRate.toStringAsFixed(0)}%), '
-                                'model said ${r.avgProb.toStringAsFixed(0)}%',
-                        style: const TextStyle(fontSize: 13),
+                  const SizedBox(height: 10),
+                  Table(
+                    columnWidths: const {
+                      0: FlexColumnWidth(2.4),
+                      1: FlexColumnWidth(1),
+                      2: FlexColumnWidth(1),
+                      3: FlexColumnWidth(1.2),
+                      4: FlexColumnWidth(1.3),
+                    },
+                    border: TableBorder(
+                      horizontalInside: BorderSide(
+                        color: Colors.grey.withOpacity(0.3),
                       ),
                     ),
+                    children: [
+                      TableRow(children: [
+                        cell('Market', style: headerStyle),
+                        cell('Settled', style: headerStyle, align: TextAlign.right),
+                        cell('Wins', style: headerStyle, align: TextAlign.right),
+                        cell('Hit rate', style: headerStyle, align: TextAlign.right),
+                        cell('Model avg', style: headerStyle, align: TextAlign.right),
+                      ]),
+                      for (final r in rows)
+                        TableRow(children: [
+                          cell(r.market),
+                          cell(r.settled == 0 ? '–' : '${r.settled}',
+                              align: TextAlign.right),
+                          cell(r.settled == 0 ? '–' : '${r.wins}',
+                              align: TextAlign.right),
+                          cell(r.settled == 0
+                                  ? '–'
+                                  : '${r.hitRate.toStringAsFixed(0)}%',
+                              align: TextAlign.right),
+                          cell(r.avgProb == 0
+                                  ? '–'
+                                  : '${r.avgProb.toStringAsFixed(0)}%',
+                              align: TextAlign.right),
+                        ]),
+                    ],
+                  ),
                 ],
               ),
             ),
