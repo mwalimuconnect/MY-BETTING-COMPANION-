@@ -263,7 +263,15 @@ List<FirstHalfSummary> summarise(List<FirstHalfPick> picks) {
   return out;
 }
 
-/// A card for the Prolific list: a table of results by market. Tap it for the full list.
+/// The tracked markets, grouped into folders on the card.
+const Map<String, List<String>> _marketGroups = {
+  'First half': ['1H Over 0.5', '1H Over 1.5', '1H BTTS'],
+  'Half-time': ['HT result', 'HT/FT', 'HT score'],
+  'Full time': ['FT score'],
+};
+
+/// A card for the Prolific list: each group of markets is a folder with its
+/// results table. The List button opens every tracked prediction.
 class FirstHalfTrackerCard extends StatelessWidget {
   const FirstHalfTrackerCard({super.key});
 
@@ -273,7 +281,7 @@ class FirstHalfTrackerCard extends StatelessWidget {
       future: FirstHalfTracker.load(),
       builder: (context, snap) {
         final picks = snap.data ?? const <FirstHalfPick>[];
-        final rows = summarise(picks);
+        final byMarket = {for (final r in summarise(picks)) r.market: r};
 
         const headerStyle = TextStyle(
           fontSize: 12,
@@ -290,66 +298,90 @@ class FirstHalfTrackerCard extends StatelessWidget {
           );
         }
 
+        Widget groupTable(List<String> names) {
+          return Table(
+            columnWidths: const {
+              0: FlexColumnWidth(2.4),
+              1: FlexColumnWidth(1),
+              2: FlexColumnWidth(1),
+              3: FlexColumnWidth(1.2),
+              4: FlexColumnWidth(1.3),
+            },
+            border: TableBorder(
+              horizontalInside: BorderSide(color: Colors.grey.withOpacity(0.3)),
+            ),
+            children: [
+              TableRow(children: [
+                cell('Market', style: headerStyle),
+                cell('Settled', style: headerStyle, align: TextAlign.right),
+                cell('Wins', style: headerStyle, align: TextAlign.right),
+                cell('Hit rate', style: headerStyle, align: TextAlign.right),
+                cell('Model avg', style: headerStyle, align: TextAlign.right),
+              ]),
+              for (final name in names)
+                if (byMarket[name] != null)
+                  TableRow(children: [
+                    cell(name),
+                    cell(byMarket[name]!.settled == 0
+                        ? '–'
+                        : '${byMarket[name]!.settled}',
+                        align: TextAlign.right),
+                    cell(byMarket[name]!.settled == 0
+                        ? '–'
+                        : '${byMarket[name]!.wins}',
+                        align: TextAlign.right),
+                    cell(byMarket[name]!.settled == 0
+                        ? '–'
+                        : '${byMarket[name]!.hitRate.toStringAsFixed(0)}%',
+                        align: TextAlign.right),
+                    cell(byMarket[name]!.avgProb == 0
+                        ? '–'
+                        : '${byMarket[name]!.avgProb.toStringAsFixed(0)}%',
+                        align: TextAlign.right),
+                  ]),
+            ],
+          );
+        }
+
         return Card(
           margin: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-          child: InkWell(
-            onTap: () => Navigator.of(context).push(MaterialPageRoute(
-              builder: (_) => FirstHalfTrackerScreen(picks: picks),
-            )),
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'PREDICTIONS TRACKER (no stakes)',
-                    style: TextStyle(
-                      fontWeight: FontWeight.bold,
-                      color: Color(0xFF008080),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  Table(
-                    columnWidths: const {
-                      0: FlexColumnWidth(2.4),
-                      1: FlexColumnWidth(1),
-                      2: FlexColumnWidth(1),
-                      3: FlexColumnWidth(1.2),
-                      4: FlexColumnWidth(1.3),
-                    },
-                    border: TableBorder(
-                      horizontalInside: BorderSide(
-                        color: Colors.grey.withOpacity(0.3),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        'PREDICTIONS TRACKER (no stakes)',
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          color: Color(0xFF008080),
+                        ),
                       ),
                     ),
-                    children: [
-                      TableRow(children: [
-                        cell('Market', style: headerStyle),
-                        cell('Settled', style: headerStyle, align: TextAlign.right),
-                        cell('Wins', style: headerStyle, align: TextAlign.right),
-                        cell('Hit rate', style: headerStyle, align: TextAlign.right),
-                        cell('Model avg', style: headerStyle, align: TextAlign.right),
-                      ]),
-                      for (final r in rows)
-                        TableRow(children: [
-                          cell(r.market),
-                          cell(r.settled == 0 ? '–' : '${r.settled}',
-                              align: TextAlign.right),
-                          cell(r.settled == 0 ? '–' : '${r.wins}',
-                              align: TextAlign.right),
-                          cell(r.settled == 0
-                                  ? '–'
-                                  : '${r.hitRate.toStringAsFixed(0)}%',
-                              align: TextAlign.right),
-                          cell(r.avgProb == 0
-                                  ? '–'
-                                  : '${r.avgProb.toStringAsFixed(0)}%',
-                              align: TextAlign.right),
-                        ]),
-                    ],
+                    TextButton(
+                      onPressed: () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => FirstHalfTrackerScreen(picks: picks),
+                        ),
+                      ),
+                      child: const Text('List'),
+                    ),
+                  ],
+                ),
+                for (final group in _marketGroups.entries)
+                  ExpansionTile(
+                    title: Text(
+                      group.key,
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    tilePadding: EdgeInsets.zero,
+                    childrenPadding: const EdgeInsets.only(bottom: 8),
+                    children: [groupTable(group.value)],
                   ),
-                ],
-              ),
+              ],
             ),
           ),
         );
