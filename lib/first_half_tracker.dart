@@ -270,8 +270,29 @@ const Map<String, List<String>> _marketGroups = {
   'Full time': ['FT score'],
 };
 
-/// A card for the Prolific list: each group of markets is a folder with its
-/// results table. The List button opens every tracked prediction.
+/// The prediction in words, e.g. "Draw leading at half-time".
+String _selectionText(FirstHalfPick p) {
+  final sel = p.selection;
+  if (sel.isEmpty) return p.market;
+  final teams = p.match.split(' vs ');
+  final home = teams.isNotEmpty ? teams.first : 'Home';
+  final away = teams.length > 1 ? teams[1] : 'Away';
+  String side(String c) => c == 'H' ? home : (c == 'A' ? away : 'Draw');
+  switch (p.market) {
+    case 'HT result':
+      return sel == 'D' ? 'Draw at half-time' : '${side(sel)} leading at half-time';
+    case 'HT/FT':
+      return 'Half-time ${side(sel[0])}, full-time ${side(sel[1])}';
+    case 'HT score':
+      return 'Half-time $sel';
+    case 'FT score':
+      return 'Full-time $sel';
+  }
+  return p.market;
+}
+
+/// The card for the Prolific list: folders of markets, each with a results
+/// table. Tap a market to see its predictions.
 class FirstHalfTrackerCard extends StatelessWidget {
   const FirstHalfTrackerCard({super.key});
 
@@ -298,6 +319,29 @@ class FirstHalfTrackerCard extends StatelessWidget {
           );
         }
 
+        Widget tap(Widget child, String market) {
+          return InkWell(
+            onTap: () => Navigator.of(context).push(MaterialPageRoute(
+              builder: (_) => MarketPicksScreen(market: market, picks: picks),
+            )),
+            child: child,
+          );
+        }
+
+        TableRow marketRow(String name) {
+          final r = byMarket[name]!;
+          final none = r.settled == 0;
+          return TableRow(children: [
+            tap(cell(name), name),
+            tap(cell(none ? '–' : '${r.settled}', align: TextAlign.right), name),
+            tap(cell(none ? '–' : '${r.wins}', align: TextAlign.right), name),
+            tap(cell(none ? '–' : '${r.hitRate.toStringAsFixed(0)}%',
+                align: TextAlign.right), name),
+            tap(cell(r.avgProb == 0 ? '–' : '${r.avgProb.toStringAsFixed(0)}%',
+                align: TextAlign.right), name),
+          ]);
+        }
+
         Widget groupTable(List<String> names) {
           return Table(
             columnWidths: const {
@@ -319,26 +363,7 @@ class FirstHalfTrackerCard extends StatelessWidget {
                 cell('Model avg', style: headerStyle, align: TextAlign.right),
               ]),
               for (final name in names)
-                if (byMarket[name] != null)
-                  TableRow(children: [
-                    cell(name),
-                    cell(byMarket[name]!.settled == 0
-                        ? '–'
-                        : '${byMarket[name]!.settled}',
-                        align: TextAlign.right),
-                    cell(byMarket[name]!.settled == 0
-                        ? '–'
-                        : '${byMarket[name]!.wins}',
-                        align: TextAlign.right),
-                    cell(byMarket[name]!.settled == 0
-                        ? '–'
-                        : '${byMarket[name]!.hitRate.toStringAsFixed(0)}%',
-                        align: TextAlign.right),
-                    cell(byMarket[name]!.avgProb == 0
-                        ? '–'
-                        : '${byMarket[name]!.avgProb.toStringAsFixed(0)}%',
-                        align: TextAlign.right),
-                  ]),
+                if (byMarket[name] != null) marketRow(name),
             ],
           );
         }
@@ -386,6 +411,69 @@ class FirstHalfTrackerCard extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+/// Every prediction recorded for one market, with the teams and the result.
+class MarketPicksScreen extends StatelessWidget {
+  final String market;
+  final List<FirstHalfPick> picks;
+
+  const MarketPicksScreen({super.key, required this.market, required this.picks});
+
+  @override
+  Widget build(BuildContext context) {
+    final mine = picks.where((p) => p.market == market).toList()
+      ..sort((a, b) => b.recordedAt.compareTo(a.recordedAt));
+    final settled = mine.where((p) => p.won != null).toList();
+    final wins = settled.where((p) => p.won == true).length;
+    final summary = settled.isEmpty
+        ? '${mine.length} recorded, none settled yet'
+        : '$wins of ${settled.length} hit '
+            '(${(wins / settled.length * 100).toStringAsFixed(0)}%)';
+
+    return Scaffold(
+      appBar: AppBar(title: Text(market)),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(12),
+            child: Text(summary,
+                style: const TextStyle(fontWeight: FontWeight.bold)),
+          ),
+          Expanded(
+            child: mine.isEmpty
+                ? const Center(child: Text('No predictions recorded for this market yet.'))
+                : ListView.builder(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    itemCount: mine.length,
+                    itemBuilder: (context, i) {
+                      final p = mine[i];
+                      final String status = p.won == null
+                          ? 'PENDING'
+                          : (p.won! ? 'WON' : 'LOST');
+                      final Color color = p.won == null
+                          ? Colors.orange
+                          : (p.won! ? Colors.green : Colors.red);
+                      return ListTile(
+                        dense: true,
+                        title: Text(p.match),
+                        subtitle: Text(
+                          '${_selectionText(p)}  |  model '
+                          '${p.prob.toStringAsFixed(1)}%  |  recorded '
+                          '${p.recordedAt.day}/${p.recordedAt.month}',
+                        ),
+                        trailing: Text(
+                          status,
+                          style: TextStyle(color: color, fontWeight: FontWeight.bold),
+                        ),
+                      );
+                    },
+                  ),
+          ),
+        ],
+      ),
     );
   }
 }
