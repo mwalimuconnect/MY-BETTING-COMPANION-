@@ -935,7 +935,8 @@ class InsightEngine {
         watching.add('$title ($ft so far, needs 4 with the flag and 4 without)');
       }
     }
-   tally(
+
+    tally(
       title: 'Goal markets with a starting forward out',
       action: 'Treat Over and GG tips as high-variance when a starting '
           'forward is missing: cut their confidence by about {pts} points or skip them.',
@@ -1516,6 +1517,7 @@ class _MatchInsightsHubState extends State<MatchInsightsHub> {
       ),
     );
   }
+
   Widget _scoutCard() {
     final intel = _intel;
     final sc = intel?.scout;
@@ -1615,7 +1617,6 @@ class _MatchInsightsHubState extends State<MatchInsightsHub> {
       ),
     );
   }
-
   Widget _lineupsCard() {
     final intel = _intel;
     final lu = intel?.lineups;
@@ -1824,6 +1825,7 @@ class _MatchInsightsHubState extends State<MatchInsightsHub> {
       ],
     );
   }
+
   Widget _briefingsCard() {
     final intel = _intel;
     final b = intel?.briefings;
@@ -1928,6 +1930,92 @@ class _MatchInsightsHubState extends State<MatchInsightsHub> {
       );
     }
     return _card(title: 'Travel & schedule', child: body);
+  }
+    // ------------------------------------------------------------ half-time & correct score
+  Widget _halfTimeCard() {
+    final FixtureModel? f = _s.fixture;
+    if (f == null) return const SizedBox.shrink();
+    if (f.halfTimeCorrectScores.isEmpty && f.htft.isEmpty) {
+      return const SizedBox.shrink();
+    }
+
+    const Map<String, String> htftLabels = {
+      'HH': 'Home / Home',
+      'HD': 'Home / Draw',
+      'HA': 'Home / Away',
+      'DH': 'Draw / Home',
+      'DD': 'Draw / Draw',
+      'DA': 'Draw / Away',
+      'AH': 'Away / Home',
+      'AD': 'Away / Draw',
+      'AA': 'Away / Away',
+    };
+
+    String pct(double v) => '${v.toStringAsFixed(1)}%';
+
+    Widget line(String label, String value) {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 3),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Expanded(
+              child: Text(label,
+                  style: TextStyle(fontSize: 12, color: mutedText(context))),
+            ),
+            Text(value,
+                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+          ],
+        ),
+      );
+    }
+
+    Widget heading(String text) {
+      return Padding(
+        padding: const EdgeInsets.only(top: 8, bottom: 4),
+        child: Text(text,
+            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+      );
+    }
+
+    final List<MapEntry<String, double>> htftTop = f.htft.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    final Map<String, double> ht = f.halfTime1x2;
+
+    return _card(
+      title: 'Half-time & correct score',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (ht.isNotEmpty) ...[
+            heading('Half-time result'),
+            line(f.homeTeam, pct(ht['home'] ?? 0)),
+            line('Draw', pct(ht['draw'] ?? 0)),
+            line(f.awayTeam, pct(ht['away'] ?? 0)),
+          ],
+          if (f.halfTimeCorrectScores.isNotEmpty) ...[
+            heading('Most likely half-time scores'),
+            for (final s in f.halfTimeCorrectScores) line(s.score, pct(s.prob)),
+          ],
+          if (f.fullTimeCorrectScores.isNotEmpty) ...[
+            heading('Most likely full-time scores'),
+            for (final s in f.fullTimeCorrectScores) line(s.score, pct(s.prob)),
+          ],
+          if (htftTop.isNotEmpty) ...[
+            heading('Half-time / full-time'),
+            for (final e in htftTop.take(3))
+              line(htftLabels[e.key] ?? e.key, pct(e.value)),
+          ],
+          const SizedBox(height: 6),
+          Text(
+            f.htftSample > 0
+                ? 'Half-time / full-time figures are measured from ${f.htftSample} finished matches in this league.'
+                : 'Half-time / full-time figures: no finished matches measured for this league yet.',
+            style: TextStyle(fontSize: 11, color: mutedText(context)),
+          ),
+        ],
+      ),
+    );
   }
 
   // ------------------------------------------------------------ sources
@@ -2176,6 +2264,7 @@ class _MatchInsightsHubState extends State<MatchInsightsHub> {
       ),
     );
   }
+
   // ------------------------------------------------------------ post-match
   Widget _recapCard() {
     if (!_s.finished) {
@@ -2268,8 +2357,7 @@ class _MatchInsightsHubState extends State<MatchInsightsHub> {
       ),
     );
   }
-
-  // ----------------------------------------------------------------- build
+   // ----------------------------------------------------------------- build
   @override
   Widget build(BuildContext context) {
     final e = _entry;
@@ -2326,6 +2414,7 @@ class _MatchInsightsHubState extends State<MatchInsightsHub> {
           _briefingsCard(),
           _sourcesCard(),
           _logisticsCard(),
+          _halfTimeCard(),
           _sectionTitle('PREDICTION BREAKDOWN'),
           _predictionCard(),
           _sectionTitle('POST-MATCH RECAP & PLAN'),
@@ -2363,5 +2452,3 @@ class _MatchInsightsHubState extends State<MatchInsightsHub> {
     );
   }
 }
-
-    
